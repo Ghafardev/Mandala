@@ -564,7 +564,7 @@ def estimate_vram(metadata: ModelMetadata, plan: RuntimePlan) -> VramEstimate:
         verdict = "insufficient"
 
     formula = (
-        f"weights = {params:.3B} params x {bytes_per_param} bytes/param = {weights_gb:.2f} GB; "
+        f"weights = {params:.3f}B params x {bytes_per_param} bytes/param = {weights_gb:.2f} GB; "
         f"kv = 2 x {metadata.layers or 0} layers x {metadata.kv_heads or 0} kv_heads x "
         f"{metadata.head_dim or 0} head_dim x {context} ctx x "
         f"{DTYPE_BYTES[plan.dtype]} bytes = {kv_cache_gb:.2f} GB; "
