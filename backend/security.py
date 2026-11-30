@@ -10,23 +10,23 @@ This module owns exactly three responsibilities:
 3. The FastAPI dependency that authenticates the ``mandala_session``
    HTTP-Only cookie and resolves the current administrator.
 
-The database lives at ``backend/db/mandala.db`` (schema: ``backend/db/schema.sql``).
-The path is resolved from this file's location so the API behaves identically
-whether uvicorn is started from the repository root or from ``backend/``.
+The database lives at ``backend/db/mandala.db`` by default (schema:
+``backend/db/schema.sql``); its path, like every other setting here, comes from
+``backend/config.py``.
 """
 
 from __future__ import annotations
 
-import os
 import types
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 import bcrypt
 import jwt
 from fastapi import HTTPException, Request, status
 from passlib.context import CryptContext
+
+from backend import config
 
 # bcrypt only consumes the first 72 bytes of a password.
 BCRYPT_MAX_BYTES = 72
@@ -66,19 +66,10 @@ _patch_passlib_bcrypt_compat()
 # ---------------------------------------------------------------------------
 # Paths & configuration
 # ---------------------------------------------------------------------------
-BACKEND_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = BACKEND_DIR.parent
-
-# Canonical local database file -> backend/db/mandala.db
-# Override with MANDALA_DB_PATH for tests, smoke runs, or an alternate install.
-DB_PATH = os.getenv("MANDALA_DB_PATH", str(BACKEND_DIR / "db" / "mandala.db"))
-
-# The signing secret must be stable across restarts, otherwise every existing
-# session cookie becomes invalid. Override it in production via the environment.
-SECRET_KEY = os.getenv(
-    "MANDALA_SECRET_KEY",
-    "mandala-local-fallback-secret-key-32bytes-change-me",
-)
+# Read once at import so a running API keeps one database and one signing key
+# for its lifetime; tests patch the imported ``DB_PATH`` names instead.
+DB_PATH = config.db_path()
+SECRET_KEY = config.secret_key()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
 

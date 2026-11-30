@@ -13,6 +13,10 @@ ENV_NAMES = (
     "MANDALA_OLLAMA_URL",
     "MANDALA_TELEMETRY_INTERVAL",
     "MANDALA_COOKIE_SECURE",
+    "MANDALA_SECRET_KEY",
+    "MANDALA_DB_PATH",
+    "MANDALA_MODELS_DIR",
+    "MANDALA_MAX_MODEL_UPLOAD_GB",
 )
 
 # Documented in .env.example but consumed by the Node UI proxy (server.ts), not by Python.
@@ -33,6 +37,10 @@ def test_defaults_when_nothing_is_configured(monkeypatch: pytest.MonkeyPatch) ->
     assert config.ollama_url() == "http://localhost:11434/v1"
     assert config.telemetry_interval_seconds() == 1.0
     assert config.cookie_secure() is False
+    assert config.secret_key() == config.DEFAULT_SECRET_KEY
+    assert config.db_path() == str(config.PROJECT_ROOT / "backend" / "db" / "mandala.db")
+    assert config.models_dir() == (config.PROJECT_ROOT / "models").resolve()
+    assert config.max_model_upload_bytes() == 20 * 1024**3
 
 
 def test_environment_overrides_and_normalization(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,6 +88,31 @@ def test_cookie_secure_only_trusts_explicit_truthy_values(
     monkeypatch.setenv("MANDALA_COOKIE_SECURE", raw)
 
     assert config.cookie_secure() is expected
+
+
+def test_storage_settings_follow_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Given: operator-supplied paths, an upload limit and a rotated secret.
+    monkeypatch.setenv("MANDALA_DB_PATH", str(tmp_path / "alt.db"))
+    monkeypatch.setenv("MANDALA_MODELS_DIR", str(tmp_path / "weights"))
+    monkeypatch.setenv("MANDALA_MAX_MODEL_UPLOAD_GB", "2.5")
+    monkeypatch.setenv("MANDALA_SECRET_KEY", " rotated-secret ")
+
+    # Then: they are used verbatim (paths resolved, secret trimmed).
+    assert config.db_path() == str(tmp_path / "alt.db")
+    assert config.models_dir() == (tmp_path / "weights").resolve()
+    assert config.max_model_upload_bytes() == int(2.5 * 1024**3)
+    assert config.secret_key() == "rotated-secret"
+
+
+@pytest.mark.parametrize("raw", ["", "not-a-number"])
+def test_upload_limit_falls_back_to_the_documented_default(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("MANDALA_MAX_MODEL_UPLOAD_GB", raw)
+
+    assert config.max_model_upload_bytes() == 20 * 1024**3
 
 
 def test_env_file_seeds_missing_values_without_overriding_the_environment(

@@ -20,6 +20,13 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434/v1"
 DEFAULT_TELEMETRY_INTERVAL_SECONDS = 1.0
 MIN_TELEMETRY_INTERVAL_SECONDS = 0.05
 
+DEFAULT_DB_PATH = PROJECT_ROOT / "backend" / "db" / "mandala.db"
+DEFAULT_MODELS_DIR = PROJECT_ROOT / "models"
+DEFAULT_MAX_MODEL_UPLOAD_GB = 20.0
+
+# Keeps existing session cookies valid across restarts. Production must override it.
+DEFAULT_SECRET_KEY = "mandala-local-fallback-secret-key-32bytes-change-me"
+
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 
@@ -78,6 +85,31 @@ def cookie_secure() -> bool:
     the flag on and lock people out of the UI.
     """
     return _raw("MANDALA_COOKIE_SECURE", "0").lower() in _TRUE_VALUES
+
+
+def secret_key() -> str:
+    """HS256 key that signs session tokens."""
+    return _raw("MANDALA_SECRET_KEY", DEFAULT_SECRET_KEY)
+
+
+def db_path() -> str:
+    """SQLite file holding accounts, the model registry and task history."""
+    return _raw("MANDALA_DB_PATH", str(DEFAULT_DB_PATH))
+
+
+def models_dir() -> Path:
+    """Only directory the model registry may read or write model files in."""
+    return Path(_raw("MANDALA_MODELS_DIR", str(DEFAULT_MODELS_DIR))).expanduser().resolve()
+
+
+def max_model_upload_bytes() -> int:
+    """Largest accepted ``.gguf`` upload, in bytes."""
+    raw = _raw("MANDALA_MAX_MODEL_UPLOAD_GB", str(DEFAULT_MAX_MODEL_UPLOAD_GB))
+    try:
+        gigabytes = float(raw)
+    except ValueError:
+        gigabytes = DEFAULT_MAX_MODEL_UPLOAD_GB
+    return int(gigabytes * 1024**3)
 
 
 load_env_file()
