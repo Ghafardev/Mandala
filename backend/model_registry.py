@@ -14,7 +14,6 @@ A registered model is metadata only; ``state`` stays ``registered``.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 import struct
@@ -26,8 +25,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MODELS_DIR = PROJECT_ROOT / "models"
+from backend import config
 
 SourceKind = Literal["huggingface", "local_path", "gguf_upload"]
 Engine = Literal["transformers", "llama_cpp", "vllm"]
@@ -61,16 +59,18 @@ class ModelSourceError(ValueError):
 # Configuration
 # ---------------------------------------------------------------------------
 def models_dir() -> Path:
-    """Return the only directory the registry may read/write model files in."""
-    configured = os.getenv("MANDALA_MODELS_DIR", str(DEFAULT_MODELS_DIR))
-    root = Path(configured).expanduser().resolve()
+    """Return the only directory the registry may read/write model files in.
+
+    The configured root comes from ``backend/config.py``; it is created on first
+    use so a fresh install can accept uploads without extra setup.
+    """
+    root = config.models_dir()
     root.mkdir(parents=True, exist_ok=True)
     return root
 
 
 def max_upload_bytes() -> int:
-    gigabytes = float(os.getenv("MANDALA_MAX_MODEL_UPLOAD_GB", "20"))
-    return int(gigabytes * 1024**3)
+    return config.max_model_upload_bytes()
 
 
 # ---------------------------------------------------------------------------
@@ -564,7 +564,7 @@ def estimate_vram(metadata: ModelMetadata, plan: RuntimePlan) -> VramEstimate:
         verdict = "insufficient"
 
     formula = (
-        f"weights = {params:.3f}B params x {bytes_per_param} bytes/param = {weights_gb:.2f} GB; "
+        f"weights = {params:.3B} params x {bytes_per_param} bytes/param = {weights_gb:.2f} GB; "
         f"kv = 2 x {metadata.layers or 0} layers x {metadata.kv_heads or 0} kv_heads x "
         f"{metadata.head_dim or 0} head_dim x {context} ctx x "
         f"{DTYPE_BYTES[plan.dtype]} bytes = {kv_cache_gb:.2f} GB; "
