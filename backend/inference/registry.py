@@ -4,6 +4,11 @@ The database records lifecycle state; this module owns the engine handles.
 ``load_model`` moves ``registered -> loading -> ready`` and ``unload_model``
 moves ``ready -> unloading -> registered``, so the API never reports a state the
 process cannot back with a live handle.
+
+Single process only: the handles live in this process while lifecycle state lives
+in SQLite. Run uvicorn with one worker; a second worker would treat the first
+worker's ``ready`` rows as stale and would enforce ``max_loaded_models`` only
+against its own handles.
 """
 
 from __future__ import annotations
@@ -142,6 +147,15 @@ class ModelRuntimeManager:
         handle = next(iter(self._loaded.values()), None)
         return _summary_for(handle) if handle is not None else None
 
+    def is_resident(self, model_id: str) -> bool:
+        """Whether this process holds a handle, including a failed unload.
+
+        A plain membership check, so it stays answerable while ``load`` holds the
+        lifecycle lock. Used by DELETE to avoid dropping a row whose VRAM is
+        still held in ``error`` state.
+        """
+        return model_id in self._loaded
+
     def load(self, db_path: str, model_id: str) -> ModelRuntimeInfo:
         """Load a registered model, refusing honestly when this host cannot."""
         if not self._lock.acquire(blocking=False):
@@ -194,9 +208,31 @@ class ModelRuntimeManager:
                 )
                 raise RuntimeLoadError(message) from error
 
+            try:
+                model_registry.set_model_state(db_path, model_id, "ready")
+            except Exception as error:
+                # The weights are loaded but the registry cannot record it. Free
+                # the handle instead of reporting a resident model the database
+                # disagrees with.
+                try:
+                    adapter.unload(handle)
+                except Exception:  # pragma: no cover - best-effort cleanup
+                    pass
+                try:
+                    model_registry.set_model_state(
+                        db_path,
+                        model_id,
+                        "error",
+                        last_error=f"Registry write failed after load: {error}",
+                    )
+                except Exception:  # pragma: no cover - the database is already failing
+                    pass
+                raise RuntimeLoadError(
+                    f"Model loaded but the registry write failed: {error}"
+                ) from error
+
             self._loaded[model_id] = handle
             self._summary = _summary_for(handle)
-            model_registry.set_model_state(db_path, model_id, "ready")
             return _info(handle)
         finally:
             self._lock.release()
@@ -255,6 +291,10 @@ manager = ModelRuntimeManager()
 
 def load_model(db_path: str, model_id: str) -> ModelRuntimeInfo:
     return manager.load(db_path, model_id)
+
+
+def is_model_resident(model_id: str) -> bool:
+    return manager.is_resident(model_id)
 
 
 def unload_model(db_path: str, model_id: str) -> ModelRuntimeInfo:

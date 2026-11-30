@@ -28,6 +28,78 @@ def _as_float(value: Any) -> float:
         return 0.0
 
 
+# Static product specifications keyed by a substring of the card name. These are
+# *specs*, not measurements: the per-frame readings (utilization, VRAM, temps,
+# power) still come only from the driver, and ``spec_source`` marks which rows
+# borrowed static values.
+_GPU_SPEC_TABLE: Dict[str, Dict[str, Any]] = {
+    "mi300x": {
+        "arch": "gfx942 (CDNA 3)",
+        "compute_units": 304,
+        "stream_processors": 19_456,
+        "matrix_cores": "CDNA 3 Matrix Cores (MFMA)",
+        "hbm_peak_bandwidth_tbs": 5.3,
+    },
+    "mi250x": {
+        "arch": "gfx90a (CDNA 2)",
+        "compute_units": 220,
+        "stream_processors": 14_080,
+        "matrix_cores": "CDNA 2 Matrix Cores (MFMA)",
+        "hbm_peak_bandwidth_tbs": 3.2,
+    },
+    "mi210": {
+        "arch": "gfx90a (CDNA 2)",
+        "compute_units": 104,
+        "stream_processors": 6_656,
+        "matrix_cores": "CDNA 2 Matrix Cores (MFMA)",
+        "hbm_peak_bandwidth_tbs": 1.6,
+    },
+    "7900 xtx": {
+        "arch": "gfx1100 (RDNA 3)",
+        "compute_units": 96,
+        "stream_processors": 6_144,
+        "matrix_cores": "RDNA 3 AI accelerators (WMMA)",
+        "hbm_peak_bandwidth_tbs": 0.96,
+    },
+    "h100": {
+        "arch": "sm90 (Hopper)",
+        "compute_units": 132,
+        "stream_processors": 16_896,
+        "matrix_cores": "4th-gen Tensor Cores",
+        "hbm_peak_bandwidth_tbs": 3.35,
+    },
+    "a100": {
+        "arch": "sm80 (Ampere)",
+        "compute_units": 108,
+        "stream_processors": 6_912,
+        "matrix_cores": "3rd-gen Tensor Cores",
+        "hbm_peak_bandwidth_tbs": 2.0,
+    },
+    "rtx 4090": {
+        "arch": "sm89 (Ada Lovelace)",
+        "compute_units": 128,
+        "stream_processors": 16_384,
+        "matrix_cores": "4th-gen Tensor Cores",
+        "hbm_peak_bandwidth_tbs": 1.01,
+    },
+    "t4": {
+        "arch": "sm75 (Turing)",
+        "compute_units": 40,
+        "stream_processors": 2_560,
+        "matrix_cores": "Turing Tensor Cores",
+        "hbm_peak_bandwidth_tbs": 0.32,
+    },
+}
+
+
+def _gpu_specs(name: str) -> Optional[Dict[str, Any]]:
+    lowered = name.lower()
+    for key, spec in _GPU_SPEC_TABLE.items():
+        if key in lowered:
+            return spec
+    return None
+
+
 def _build_gpu_record(
     *,
     card_id: str,
@@ -36,37 +108,42 @@ def _build_gpu_record(
     vram_used_bytes: float,
     vram_total_bytes: float,
     temp_edge_c: float = 0.0,
+    temp_junction_c: float = 0.0,
+    temp_hbm_c: float = 0.0,
     power_watts: float = 0.0,
+    power_cap_watts: float = 0.0,
     memory_bandwidth_util: float = 0.0,
 ) -> Dict[str, Any]:
     """Build one ``gpus[]`` entry; shared so every vendor emits the same shape."""
     vram_total_gb = vram_total_bytes / (1024 ** 3)
     vram_used_gb = vram_used_bytes / (1024 ** 3)
     vram_percent = (vram_used_gb / vram_total_gb * 100.0) if vram_total_gb > 0 else 0.0
+    spec = _gpu_specs(name)
 
     return {
         "id": str(card_id),
         "name": name,
-        "arch": "",
-        "compute_units": 0,
-        "stream_processors": 0,
-        "matrix_cores": "",
+        "arch": spec["arch"] if spec else "",
+        "compute_units": spec["compute_units"] if spec else 0,
+        "stream_processors": spec["stream_processors"] if spec else 0,
+        "matrix_cores": spec["matrix_cores"] if spec else "",
         "vram_used_gb": round(vram_used_gb, 2),
         "vram_total_gb": round(vram_total_gb, 2),
         "vram_percent": round(vram_percent, 1),
         "gpu_utilization": round(gpu_utilization, 1),
         "memory_bandwidth_util": round(memory_bandwidth_util, 1),
-        "hbm_peak_bandwidth_tbs": 0.0,
+        "hbm_peak_bandwidth_tbs": spec["hbm_peak_bandwidth_tbs"] if spec else 0.0,
         "temp_edge_c": round(temp_edge_c, 1),
-        "temp_junction_c": 0.0,
-        "temp_hbm_c": 0.0,
+        "temp_junction_c": round(temp_junction_c, 1),
+        "temp_hbm_c": round(temp_hbm_c, 1),
         "power_watts": round(power_watts, 1),
-        "power_cap_watts": 0.0,
+        "power_cap_watts": round(power_cap_watts, 1),
         "fan_speed_rpm": 0,
         "pcie_link": "",
         "infinity_fabric_bandwidth_gbps": 0.0,
         "status": "available",
         "hsa_node": "",
+        "spec_source": "product_spec" if spec else None,
     }
 
 
@@ -91,7 +168,14 @@ def normalize_rocm_smi_json(raw_json: str, timestamp: Optional[float] = None) ->
                     vram_used_bytes=_as_float(card_data.get("VRAM Total Used Memory (B)")),
                     vram_total_bytes=_as_float(card_data.get("VRAM Total Memory (B)")),
                     temp_edge_c=_as_float(card_data.get("Temperature (Sensor edge) (C)")),
+                    temp_junction_c=_as_float(
+                        card_data.get("Temperature (Sensor junction) (C)")
+                    ),
+                    temp_hbm_c=_as_float(card_data.get("Temperature (Sensor memory) (C)")),
                     power_watts=_as_float(card_data.get("Average Graphics Package Power (W)")),
+                    power_cap_watts=_as_float(
+                        card_data.get("Max Graphics Package Power (W)")
+                    ),
                 )
             )
 
@@ -129,7 +213,9 @@ def normalize_nvml_devices(
                 vram_used_bytes=_as_float(device.get("vram_used_bytes")),
                 vram_total_bytes=_as_float(device.get("vram_total_bytes")),
                 temp_edge_c=_as_float(device.get("temp_edge_c")),
+                temp_junction_c=_as_float(device.get("temp_junction_c")),
                 power_watts=_as_float(device.get("power_watts")),
+                power_cap_watts=_as_float(device.get("power_cap_watts")),
                 memory_bandwidth_util=_as_float(device.get("memory_utilization")),
             )
         )

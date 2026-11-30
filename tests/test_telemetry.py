@@ -62,7 +62,10 @@ def test_normalize_rocm_smi_json_uses_only_reported_values() -> None:
         "VRAM Total Memory (B)": "25769803776",
         "VRAM Total Used Memory (B)": "6442450944",
         "Temperature (Sensor edge) (C)": "61",
-        "Average Graphics Package Power (W)": "245"
+        "Temperature (Sensor junction) (C)": "78",
+        "Temperature (Sensor memory) (C)": "72",
+        "Average Graphics Package Power (W)": "245",
+        "Max Graphics Package Power (W)": "355"
       }
     }"""
 
@@ -77,26 +80,27 @@ def test_normalize_rocm_smi_json_uses_only_reported_values() -> None:
         {
             "id": "card0",
             "name": "AMD Radeon RX 7900 XTX",
-            "arch": "",
-            "compute_units": 0,
-            "stream_processors": 0,
-            "matrix_cores": "",
+            "arch": "gfx1100 (RDNA 3)",
+            "compute_units": 96,
+            "stream_processors": 6144,
+            "matrix_cores": "RDNA 3 AI accelerators (WMMA)",
             "vram_used_gb": 6.0,
             "vram_total_gb": 24.0,
             "vram_percent": 25.0,
             "gpu_utilization": 37.0,
             "memory_bandwidth_util": 0.0,
-            "hbm_peak_bandwidth_tbs": 0.0,
+            "hbm_peak_bandwidth_tbs": 0.96,
             "temp_edge_c": 61.0,
-            "temp_junction_c": 0.0,
-            "temp_hbm_c": 0.0,
+            "temp_junction_c": 78.0,
+            "temp_hbm_c": 72.0,
             "power_watts": 245.0,
-            "power_cap_watts": 0.0,
+            "power_cap_watts": 355.0,
             "fan_speed_rpm": 0,
             "pcie_link": "",
             "infinity_fabric_bandwidth_gbps": 0.0,
             "status": "available",
             "hsa_node": "",
+            "spec_source": "product_spec",
         }
     ]
 
@@ -113,6 +117,7 @@ def test_normalize_nvml_devices_maps_pynvml_readings_into_the_gpus_contract() ->
             "vram_used_bytes": 42949672960,
             "temp_edge_c": 58,
             "power_watts": 312.5,
+            "power_cap_watts": 700,
         },
         {
             "index": 1,
@@ -150,6 +155,9 @@ def test_normalize_nvml_devices_maps_pynvml_readings_into_the_gpus_contract() ->
     assert first["vram_percent"] == 50.0
     assert first["temp_edge_c"] == 58.0
     assert first["power_watts"] == 312.5
+    assert first["power_cap_watts"] == 700.0
+    assert first["arch"] == "sm90 (Hopper)"
+    assert first["spec_source"] == "product_spec"
 
     # Missing sensor readings degrade to zeros instead of breaking the frame
     second = payload["gpus"][1]
@@ -159,6 +167,40 @@ def test_normalize_nvml_devices_maps_pynvml_readings_into_the_gpus_contract() ->
     assert second["vram_percent"] == 0.0
     assert second["temp_edge_c"] == 0.0
     assert second["power_watts"] == 0.0
+
+
+def test_unknown_cards_get_no_invented_specs() -> None:
+    # Given: a card the static product table does not know
+    raw_output = '{"card0": {"Card series": "Mystery Accelerator", "GPU use (%)": "12"}}'
+
+    # When: it is normalized
+    gpu = normalize_rocm_smi_json(raw_output)["gpus"][0]
+
+    # Then: spec-only fields stay empty and the row is not marked as spec-derived
+    assert gpu["arch"] == ""
+    assert gpu["compute_units"] == 0
+    assert gpu["hbm_peak_bandwidth_tbs"] == 0.0
+    assert gpu["spec_source"] is None
+    assert gpu["gpu_utilization"] == 12.0
+
+
+def test_static_specs_are_labelled_as_specs_for_a_known_card() -> None:
+    # Given: a known MI300X row with only an edge reading
+    raw_output = (
+        '{"card0": {"Card series": "AMD Instinct MI300X", '
+        '"Temperature (Sensor edge) (C)": "55"}}'
+    )
+
+    # When: it is normalized
+    gpu = normalize_rocm_smi_json(raw_output)["gpus"][0]
+
+    # Then: static product specs are filled and labelled, while the reading stays real
+    assert gpu["arch"] == "gfx942 (CDNA 3)"
+    assert gpu["compute_units"] == 304
+    assert gpu["hbm_peak_bandwidth_tbs"] == 5.3
+    assert gpu["spec_source"] == "product_spec"
+    assert gpu["temp_edge_c"] == 55.0
+    assert gpu["temp_junction_c"] == 0.0
 
 
 def test_normalize_nvml_devices_without_devices_reports_unavailable() -> None:

@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Header } from './components/Header';
 import { NodeCanvas } from './components/NodeCanvas';
 import { TelemetryPanel } from './components/TelemetryPanel';
@@ -15,6 +15,13 @@ import {
   type RuntimeCapabilityState,
 } from './lib/api';
 import type { ModelRecord } from './lib/models';
+import {
+  TELEMETRY_HISTORY_LIMIT,
+  buildTelemetryContext,
+  gpuThresholds,
+  shouldLogThreshold,
+  thresholdMessages,
+} from './lib/telemetry';
 import type { TelemetryPayload } from './types';
 
 export default function App() {
@@ -31,6 +38,8 @@ export default function App() {
     'connected' | 'connecting' | 'disconnected'
   >('connecting');
   const [telemetryUrl, setTelemetryUrl] = useState<string>('');
+  const [telemetryHistory, setTelemetryHistory] = useState<TelemetryPayload[]>([]);
+  const lastThresholdAt = useRef<Record<string, number>>({});
 
   const [logs, setLogs] = useState<string[]>([
     `[SYS-INIT] Mandala Low-Code ROCm Studio booting.`,
@@ -52,6 +61,24 @@ export default function App() {
   const handleClearLogs = useCallback(() => {
     setLogs([`[CLEAR] Terminal buffer reset at ${new Date().toLocaleTimeString()}`]);
   }, []);
+
+  const handleTelemetryFrame = useCallback(
+    (frame: TelemetryPayload) => {
+      setGpuTelemetry(frame);
+      setTelemetryHistory((previous) => [
+        ...previous.slice(-(TELEMETRY_HISTORY_LIMIT - 1)),
+        frame,
+      ]);
+
+      const now = Date.now();
+      for (const event of thresholdMessages(gpuThresholds(frame.gpus?.[0]))) {
+        if (shouldLogThreshold(event.key, lastThresholdAt.current, now)) {
+          addLogMessage(`[THRESHOLD] ${event.message}.`);
+        }
+      }
+    },
+    [addLogMessage]
+  );
 
   useEffect(() => {
     let active = true;
@@ -93,14 +120,19 @@ export default function App() {
 
   useEffect(() => {
     const cleanup = createTelemetryWebSocket(
-      (data) => setGpuTelemetry(data),
+      handleTelemetryFrame,
       (status, url) => {
         setTelemetryStatus(status);
         setTelemetryUrl(url);
       }
     );
     return cleanup;
-  }, []);
+  }, [handleTelemetryFrame]);
+
+  const telemetryContext = useMemo(
+    () => buildTelemetryContext(gpuTelemetry, telemetryHistory),
+    [gpuTelemetry, telemetryHistory]
+  );
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 font-sans text-zinc-100 select-none">
@@ -149,6 +181,7 @@ export default function App() {
                 logs={logs}
                 onClearLogs={handleClearLogs}
                 telemetry={gpuTelemetry}
+                history={telemetryHistory}
                 connectionStatus={telemetryStatus}
                 connectedUrl={telemetryUrl}
               />
@@ -173,6 +206,7 @@ export default function App() {
           onClearExternalPrompt={() => setExternalPrompt(null)}
           copilotStatus={copilotStatus}
           runtimeCapability={runtimeCapability}
+          telemetryContext={telemetryContext}
         />
       </div>
     </div>

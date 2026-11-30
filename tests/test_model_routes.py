@@ -216,6 +216,21 @@ def test_load_and_unload_routes_return_runtime_info(api, monkeypatch: pytest.Mon
     assert unloaded.json()["state"] == "registered"
 
 
+def test_delete_is_refused_while_a_model_is_resident(api, monkeypatch) -> None:
+    client, models_dir, _db_path = api
+    _make_model(models_dir)
+    record = client.post(
+        "/api/v1/models",
+        json={"source": {"kind": "local_path", "ref": "tiny-llm"}},
+    ).json()
+    monkeypatch.setattr(models_routes, "is_model_resident", lambda _model_id: True)
+
+    response = client.delete(f"/api/v1/models/{record['id']}")
+
+    assert response.status_code == 409
+    assert "Unload" in response.json()["detail"]
+
+
 @pytest.mark.parametrize(
     ("error", "expected_status"),
     [

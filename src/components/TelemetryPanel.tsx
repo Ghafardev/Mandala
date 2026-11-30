@@ -21,6 +21,8 @@ export interface TelemetryPanelProps {
   className?: string;
   /** Frame broadcast by the single telemetry subscription owned by App.tsx. */
   telemetry?: TelemetryPayload | null;
+  /** Recent frames (same subscription), oldest first, for sparklines. */
+  history?: TelemetryPayload[];
   connectionStatus?: TelemetryConnectionStatus;
   connectedUrl?: string;
 }
@@ -71,11 +73,49 @@ const getCoreColor = (value: number) => {
   return 'bg-zinc-700';
 };
 
+const Sparkline: React.FC<{ values: (number | null)[]; stroke: string }> = ({
+  values,
+  stroke,
+}) => {
+  const points = values.filter((value): value is number => value !== null);
+  if (points.length < 2) return null;
+
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min || 1;
+  const polyline = points
+    .map((value, index) => {
+      const x = (index / (points.length - 1)) * 100;
+      const y = 26 - ((value - min) / span) * 22;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  return (
+    <svg
+      viewBox="0 0 100 28"
+      preserveAspectRatio="none"
+      className="h-3.5 w-16 shrink-0"
+      role="img"
+      aria-label={`Last ${points.length} samples`}
+    >
+      <polyline
+        points={polyline}
+        fill="none"
+        stroke={stroke}
+        strokeWidth="1.5"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  );
+};
+
 export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
   logs = [],
   onClearLogs,
   className = '',
   telemetry = null,
+  history = [],
   connectionStatus = 'disconnected',
   connectedUrl = '',
 }) => {
@@ -114,6 +154,13 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
   const maxCore = perCore.length > 0 ? Math.max(...perCore) : 0;
 
   const liveHost = connectedUrl.replace(/^wss?:\/\//, '').split('/')[0];
+
+  const historyGpus = history
+    .map((frame) => frame.gpus?.[0])
+    .filter((sample): sample is GpuTelemetry => Boolean(sample));
+  const vramHistory = historyGpus.map((sample) => numberOrNull(sample.vram_percent));
+  const utilHistory = historyGpus.map((sample) => numberOrNull(sample.gpu_utilization));
+  const tempHistory = historyGpus.map((sample) => positiveOrNull(sample.temp_edge_c));
 
   // Bottleneck detection comparing CPU pressure against GPU demand
   const bottleneck = !gpuAvailable || gpuUtil === null
@@ -165,6 +212,24 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
           <span className="hidden md:inline text-[11px] font-mono text-zinc-400">
             {gpuAvailable ? gpu?.name || 'GPU (name not reported)' : 'CPU-only host'}
           </span>
+
+          {gpuAvailable && (
+            <span
+              className="hidden lg:inline text-[10px] font-mono text-zinc-500"
+              title={
+                gpu?.spec_source === 'product_spec'
+                  ? 'Static product specification, not a live measurement'
+                  : 'No product specification matches this card name'
+              }
+            >
+              {gpu?.arch || 'arch —'}
+              {gpu?.compute_units ? ` · ${gpu.compute_units} CU` : ''}
+              {gpu?.hbm_peak_bandwidth_tbs
+                ? ` · ${gpu.hbm_peak_bandwidth_tbs} TB/s`
+                : ''}
+              {gpu?.spec_source === 'product_spec' ? ' (spec)' : ''}
+            </span>
+          )}
         </div>
 
         {/* Header Right Actions */}
@@ -273,6 +338,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
                 <span className="flex items-center gap-1.5 text-zinc-300 font-medium">
                   <HardDrive className="h-3.5 w-3.5 text-[#FFD700]" />
                   VRAM Usage
+                  <Sparkline values={vramHistory} stroke="#FFD700" />
                 </span>
                 <span className="font-mono text-[11px] text-[#FFD700] font-semibold">
                   {vramLabel(vramUsed, vramTotal, vramPercent)}
@@ -292,6 +358,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
                 <span className="flex items-center gap-1.5 text-zinc-300 font-medium">
                   <Flame className={`h-3.5 w-3.5 ${tempColor.text}`} />
                   GPU Temperature
+                  <Sparkline values={tempHistory} stroke="#FB8500" />
                 </span>
                 <span
                   className={`font-mono text-[11px] font-semibold ${tempColor.text}`}
@@ -319,6 +386,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
                 <span className="flex items-center gap-1.5 text-zinc-300 font-medium">
                   <Activity className="h-3.5 w-3.5 text-[#E63946]" />
                   Compute Utilization
+                  <Sparkline values={utilHistory} stroke="#E63946" />
                 </span>
                 <div className="flex items-center gap-1.5">
                   {gpuUtil !== null && gpuUtil >= 75 && (

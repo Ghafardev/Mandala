@@ -30,6 +30,8 @@ export interface CopilotSidebarProps {
   /** Runtime reported by /api/v1/copilot/status; never assume the local model. */
   copilotStatus?: CopilotStatus | null;
   runtimeCapability?: RuntimeCapabilityState | null;
+  /** Measured telemetry snapshot sent with each request for grounded advice. */
+  telemetryContext?: Record<string, unknown> | null;
 }
 
 interface Message {
@@ -112,6 +114,7 @@ export const CopilotSidebar: React.FC<CopilotSidebarProps> = ({
   onClearExternalPrompt,
   copilotStatus = null,
   runtimeCapability = null,
+  telemetryContext = null,
 }) => {
   const copilotLabel = copilotStatusLabel(copilotStatus);
   const copilotLive = copilotStatus?.source === 'pydantic_ai_ollama';
@@ -193,6 +196,7 @@ I can assist you with:
         body: JSON.stringify({
           message: text,
           conversation_history: messages.map((m) => ({ role: m.role, content: m.content })),
+          current_kernel_context: telemetryContext ?? undefined,
         }),
       });
 

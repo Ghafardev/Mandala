@@ -104,6 +104,8 @@ export interface GpuTelemetry {
   infinity_fabric_bandwidth_gbps: number;
   status: string;
   hsa_node: string;
+  /** Static product-spec fields are filled; readings still come from the driver. */
+  spec_source?: 'product_spec' | null;
 }
 
 export interface CpuSpecs {

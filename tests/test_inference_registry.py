@@ -248,6 +248,44 @@ def test_summary_does_not_wait_for_an_in_flight_load(workspace) -> None:
     assert manager.summary()["model_id"] == record.id
 
 
+def test_ready_write_failure_releases_the_loaded_handle(workspace, monkeypatch) -> None:
+    models, db_path = workspace
+    record = _register(models, db_path, "tiny-llm")
+    engine = FakeEngine()
+    manager = _manager(engine)
+    original = model_registry.set_model_state
+
+    def failing(db_path: str, model_id: str, state: str, *, last_error=None):
+        if state == "ready":
+            raise RuntimeError("database is locked")
+        return original(db_path, model_id, state, last_error=last_error)
+
+    monkeypatch.setattr(model_registry, "set_model_state", failing)
+
+    with pytest.raises(RuntimeLoadError, match="registry write failed"):
+        manager.load(db_path, record.id)
+
+    assert engine.unloaded == 1
+    assert manager.is_resident(record.id) is False
+    stored = model_registry.get_model(db_path, record.id)
+    assert stored is not None
+    assert stored.state == "error"
+    assert stored.last_error is not None
+    assert "database is locked" in stored.last_error
+
+
+def test_is_resident_tracks_the_lifecycle(workspace) -> None:
+    models, db_path = workspace
+    record = _register(models, db_path, "tiny-llm")
+    manager = _manager(FakeEngine())
+
+    assert manager.is_resident(record.id) is False
+    manager.load(db_path, record.id)
+    assert manager.is_resident(record.id) is True
+    manager.unload(db_path, record.id)
+    assert manager.is_resident(record.id) is False
+
+
 def test_unload_refuses_a_model_that_is_not_loaded(workspace) -> None:
     models, db_path = workspace
     record = _register(models, db_path, "tiny-llm")

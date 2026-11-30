@@ -22,6 +22,7 @@ from backend.inference.base import (
 )
 from backend.inference.registry import (
     ModelRuntimeInfo,
+    is_model_resident,
     load_model,
     unload_model,
 )
@@ -152,6 +153,13 @@ async def remove_model(
     model_id: str,
     current_user: str = Depends(get_current_user),
 ) -> ModelRecord:
+    # An ``error`` model can still hold VRAM after a failed unload, and the
+    # registry state alone cannot see that. Refuse instead of dropping the row.
+    if await asyncio.to_thread(is_model_resident, model_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Unload the model before deleting it.",
+        )
     try:
         return await asyncio.to_thread(delete_model, DB_PATH, model_id)
     except KeyError as error:

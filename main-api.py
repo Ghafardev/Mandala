@@ -169,6 +169,13 @@ def get_cuda_telemetry() -> Dict[str, Any]:
             except Exception:
                 power_watts = None
 
+            # The enforced cap is the limit actually in effect (may be below the
+            # card's maximum); NVML reports it in milliwatts.
+            try:
+                power_cap_watts = pynvml.nvmlDeviceGetEnforcedPowerLimit(handle) / 1000.0
+            except Exception:
+                power_cap_watts = None
+
             devices.append(
                 {
                     "index": index,
@@ -179,6 +186,7 @@ def get_cuda_telemetry() -> Dict[str, Any]:
                     "vram_total_bytes": memory.total,
                     "temp_edge_c": temperature,
                     "power_watts": power_watts,
+                    "power_cap_watts": power_cap_watts,
                 }
             )
 
@@ -396,6 +404,8 @@ async def copilot_chat(request: CopilotChatRequest):
 
 if __name__ == "__main__":
     import uvicorn
+    # The resident-model registry is per process: keep uvicorn at one worker
+    # (do not pass --workers N) or loaded handles and SQLite state will diverge.
     uvicorn.run(
         app,
         host=os.getenv("MANDALA_HOST", "127.0.0.1"),
