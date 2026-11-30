@@ -31,6 +31,9 @@ from backend.routers.auth import router as auth_router
 from backend.routers.models import router as models_router
 from backend.routers.task import task_router
 from backend.database import initialize_database
+from backend.inference.registry import loaded_model_summary
+from backend.model_registry import reset_transient_model_states
+from backend.security import DB_PATH
 from backend.telemetry import normalize_nvml_devices, normalize_rocm_smi_json
 
 
@@ -38,6 +41,8 @@ from backend.telemetry import normalize_nvml_devices, normalize_rocm_smi_json
 async def lifespan(_: FastAPI):
     """Create the SQLite schema and start the single telemetry sampler."""
     await asyncio.to_thread(initialize_database)
+    # No engine handles survive a restart, so clear any stale lifecycle state.
+    await asyncio.to_thread(reset_transient_model_states, DB_PATH)
     await telemetry_hub.start()
     try:
         yield
@@ -256,6 +261,7 @@ async def health_check():
         "gpu_vendor": telemetry.get("vendor", "unknown"),
         "telemetry_sampled_at": frame.sampled_at,
         "telemetry_sampler": telemetry_hub.status(),
+        "loaded_model": loaded_model_summary(),
         "diagnostic": capability.diagnostic,
     }
 

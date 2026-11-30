@@ -31,6 +31,8 @@ DEFAULT_MODELS_DIR = PROJECT_ROOT / "models"
 
 SourceKind = Literal["huggingface", "local_path", "gguf_upload"]
 Engine = Literal["transformers", "llama_cpp", "vllm"]
+ModelState = Literal["registered", "loading", "ready", "unloading", "error"]
+DEFAULT_MAX_LOADED_MODELS = 1
 DType = Literal["bfloat16", "float16", "float32"]
 Quantization = Literal["none", "int8", "int4"]
 
@@ -716,6 +718,70 @@ def delete_model(db_path: str, model_id: str) -> ModelRecord:
             except ValueError:
                 pass
     return record
+
+
+def set_model_state(
+    db_path: str,
+    model_id: str,
+    state: ModelState,
+    *,
+    last_error: str | None = None,
+) -> ModelRecord:
+    """Persist one lifecycle transition and return the refreshed record."""
+    with _connect(db_path) as connection:
+        if state == "ready":
+            connection.execute(
+                """
+                UPDATE models
+                SET state = ?, last_error = ?, last_used_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (state, last_error, model_id),
+            )
+        else:
+            connection.execute(
+                "UPDATE models SET state = ?, last_error = ? WHERE id = ?",
+                (state, last_error, model_id),
+            )
+        connection.commit()
+
+    record = get_model(db_path, model_id)
+    if record is None:
+        raise KeyError(model_id)
+    return record
+
+
+def reset_transient_model_states(db_path: str) -> int:
+    """Return rows stuck in a lifecycle state from a previous process.
+
+    A fresh process holds no engine handles, so a ``ready`` row left by a
+    crashed or stopped server is not a loaded model. Called once at API startup.
+    """
+    with _connect(db_path) as connection:
+        cursor = connection.execute(
+            """
+            UPDATE models
+            SET state = 'registered', last_error = NULL
+            WHERE state IN ('loading', 'ready', 'unloading')
+            """
+        )
+        connection.commit()
+        return int(cursor.rowcount)
+
+
+def max_loaded_models(db_path: str) -> int:
+    """Resident-model limit from ``system_config`` (seeded to 1)."""
+    with _connect(db_path) as connection:
+        row = connection.execute(
+            "SELECT value FROM system_config WHERE key = 'max_loaded_models'"
+        ).fetchone()
+    if row is None:
+        return DEFAULT_MAX_LOADED_MODELS
+    try:
+        limit = int(str(row["value"]).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_LOADED_MODELS
+    return max(1, limit)
 
 
 # ---------------------------------------------------------------------------

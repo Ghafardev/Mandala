@@ -14,6 +14,17 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 import aiosqlite
 
+from backend.inference.base import (
+    RuntimeAdmissionError,
+    RuntimeBusyError,
+    RuntimeLoadError,
+    RuntimeUnavailableError,
+)
+from backend.inference.registry import (
+    ModelRuntimeInfo,
+    load_model,
+    unload_model,
+)
 from backend.model_registry import (
     InspectRequest,
     InspectResult,
@@ -151,3 +162,54 @@ async def remove_model(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(error)
         ) from error
+
+
+def _runtime_http_error(error: RuntimeLoadError) -> HTTPException:
+    """Map a typed runtime failure onto the matching HTTP status."""
+    if isinstance(error, RuntimeUnavailableError):
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)
+        )
+    if isinstance(error, (RuntimeBusyError, RuntimeAdmissionError)):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(error)
+        )
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(error)
+    )
+
+
+@router.post("/{model_id}/load", response_model=ModelRuntimeInfo)
+async def load_registered_model(
+    model_id: str,
+    current_user: str = Depends(get_current_user),
+) -> ModelRuntimeInfo:
+    """Load a registered model's weights into a resident runtime handle.
+
+    The call returns once the engine has finished loading; the record's state is
+    ``ready`` on success and was restored before any refusal was returned.
+    """
+    try:
+        return await asyncio.to_thread(load_model, DB_PATH, model_id)
+    except KeyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Model not found."
+        ) from error
+    except RuntimeLoadError as error:
+        raise _runtime_http_error(error) from error
+
+
+@router.post("/{model_id}/unload", response_model=ModelRuntimeInfo)
+async def unload_registered_model(
+    model_id: str,
+    current_user: str = Depends(get_current_user),
+) -> ModelRuntimeInfo:
+    """Release the resident handle; the model returns to ``registered``."""
+    try:
+        return await asyncio.to_thread(unload_model, DB_PATH, model_id)
+    except KeyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Model not found."
+        ) from error
+    except RuntimeLoadError as error:
+        raise _runtime_http_error(error) from error

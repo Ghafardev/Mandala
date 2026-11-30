@@ -13,3 +13,14 @@ python-multipart>=0.0.9
 # Note: For AMD ROCm environment, install PyTorch with ROCm 6.x:
 # pip install torch --index-url https://download.pytorch.org/whl/rocm6.1
 # pip install triton
+
+# --- Inference runtime (P0-c) -----------------------------------------------
+# Imported lazily by backend/inference; installing these does not install torch,
+# which stays a separate accelerator-specific step above.
+transformers>=4.45.0
+accelerate>=1.0.0
+safetensors>=0.4.0
+# int8/int4 transformer loads also require:
+# bitsandbytes>=0.44.0
+# Optional CPU/GGUF engine (needs a C++ toolchain to build):
+# llama-cpp-python>=0.3.0
