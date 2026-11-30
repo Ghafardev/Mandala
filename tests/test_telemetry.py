@@ -184,6 +184,19 @@ def test_unknown_cards_get_no_invented_specs() -> None:
     assert gpu["gpu_utilization"] == 12.0
 
 
+def test_similar_card_name_does_not_borrow_a_spec() -> None:
+    # Given: a card whose name merely contains a known key (T400 vs T4)
+    raw_output = '{"card0": {"Card series": "NVIDIA Quadro T400", "GPU use (%)": "3"}}'
+
+    # When: it is normalized
+    gpu = normalize_rocm_smi_json(raw_output)["gpus"][0]
+
+    # Then: no unrelated product's specs are attached
+    assert gpu["arch"] == ""
+    assert gpu["compute_units"] == 0
+    assert gpu["spec_source"] is None
+
+
 def test_static_specs_are_labelled_as_specs_for_a_known_card() -> None:
     # Given: a known MI300X row with only an edge reading
     raw_output = (

@@ -97,7 +97,7 @@ const Sparkline: React.FC<{ values: (number | null)[]; stroke: string }> = ({
       preserveAspectRatio="none"
       className="h-3.5 w-16 shrink-0"
       role="img"
-      aria-label={`Last ${points.length} samples`}
+      aria-label="Recent samples"
     >
       <polyline
         points={polyline}

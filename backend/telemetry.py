@@ -7,6 +7,7 @@ avoid presenting simulated values as real hardware data.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 from dataclasses import dataclass
@@ -92,10 +93,16 @@ _GPU_SPEC_TABLE: Dict[str, Dict[str, Any]] = {
 }
 
 
+_GPU_SPEC_PATTERNS = [
+    (re.compile(rf"\b{re.escape(key)}\b", re.IGNORECASE), spec)
+    for key, spec in _GPU_SPEC_TABLE.items()
+]
+
+
 def _gpu_specs(name: str) -> Optional[Dict[str, Any]]:
-    lowered = name.lower()
-    for key, spec in _GPU_SPEC_TABLE.items():
-        if key in lowered:
+    """Match whole model tokens, so e.g. a T400 cannot borrow the T4 spec."""
+    for pattern, spec in _GPU_SPEC_PATTERNS:
+        if pattern.search(name):
             return spec
     return None
 

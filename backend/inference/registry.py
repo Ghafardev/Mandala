@@ -142,10 +142,10 @@ class ModelRuntimeManager:
             )
         return adapter
 
-    def _resident_summary(self) -> dict[str, object] | None:
-        """Build the health snapshot; callers must hold ``self._lock``."""
+    def _refresh_summary(self) -> None:
+        """Rebuild the health snapshot; callers must hold ``self._lock``."""
         handle = next(iter(self._loaded.values()), None)
-        return _summary_for(handle) if handle is not None else None
+        self._summary = _summary_for(handle) if handle is not None else None
 
     def is_resident(self, model_id: str) -> bool:
         """Whether this process holds a handle, including a failed unload.
@@ -232,7 +232,7 @@ class ModelRuntimeManager:
                 ) from error
 
             self._loaded[model_id] = handle
-            self._summary = _summary_for(handle)
+            self._refresh_summary()
             return _info(handle)
         finally:
             self._lock.release()
@@ -269,7 +269,7 @@ class ModelRuntimeManager:
                 raise RuntimeLoadError(message) from error
 
             del self._loaded[model_id]
-            self._summary = self._resident_summary()
+            self._refresh_summary()
             return _record_info(
                 model_registry.set_model_state(db_path, model_id, "registered")
             )

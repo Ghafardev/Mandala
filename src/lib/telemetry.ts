@@ -23,14 +23,20 @@ const THRESHOLD_MESSAGES: Record<ThresholdKey, string> = {
 const finite = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
+/** The backend writes 0 for a sensor it could not read; 0 °C / 0 W is not a reading. */
+const positive = (value: unknown): number | null => {
+  const reading = finite(value);
+  return reading !== null && reading > 0 ? reading : null;
+};
+
 /** Thresholds are derived from reported readings only; zeros never trigger. */
 export function gpuThresholds(
   gpu: GpuTelemetry | null | undefined
 ): TelemetryThresholds {
   const vram = finite(gpu?.vram_percent);
-  const edge = finite(gpu?.temp_edge_c);
-  const power = finite(gpu?.power_watts);
-  const cap = finite(gpu?.power_cap_watts);
+  const edge = positive(gpu?.temp_edge_c);
+  const power = positive(gpu?.power_watts);
+  const cap = positive(gpu?.power_cap_watts);
   return {
     vramHigh: vram !== null && vram > 95,
     edgeHot: edge !== null && edge > 90,
@@ -48,7 +54,7 @@ export function thresholdMessages(
 
 /** Returns true when this event may be logged now, and records the time. */
 export function shouldLogThreshold(
-  key: string,
+  key: ThresholdKey,
   lastLoggedAt: Record<string, number>,
   now = Date.now()
 ): boolean {
@@ -86,10 +92,10 @@ export function buildTelemetryContext(
     .map((frame) => frame.gpus?.[0])
     .filter((sample): sample is GpuTelemetry => Boolean(sample));
 
-  const peak = (pick: (sample: GpuTelemetry) => number): number | null => {
+  const peak = (pick: (sample: GpuTelemetry) => number | null): number | null => {
     const values = samples
       .map(pick)
-      .filter((value) => Number.isFinite(value));
+      .filter((value): value is number => value !== null && Number.isFinite(value));
     return values.length > 0 ? Math.max(...values) : null;
   };
 
@@ -101,15 +107,15 @@ export function buildTelemetryContext(
       spec_source: gpu.spec_source ?? null,
       gpu_utilization: gpu.gpu_utilization,
       vram_percent: gpu.vram_percent,
-      temp_edge_c: gpu.temp_edge_c,
-      temp_junction_c: gpu.temp_junction_c,
-      power_watts: gpu.power_watts,
-      power_cap_watts: gpu.power_cap_watts,
+      temp_edge_c: positive(gpu.temp_edge_c),
+      temp_junction_c: positive(gpu.temp_junction_c),
+      power_watts: positive(gpu.power_watts),
+      power_cap_watts: positive(gpu.power_cap_watts),
     },
     peaks_in_history_window: {
-      vram_percent: peak((sample) => sample.vram_percent),
-      temp_edge_c: peak((sample) => sample.temp_edge_c),
-      power_watts: peak((sample) => sample.power_watts),
+      vram_percent: peak((sample) => finite(sample.vram_percent)),
+      temp_edge_c: peak((sample) => positive(sample.temp_edge_c)),
+      power_watts: peak((sample) => positive(sample.power_watts)),
     },
     thresholds: gpuThresholds(gpu),
     measured_at: latest.timestamp,
