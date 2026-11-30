@@ -17,10 +17,10 @@
 
  In Sanskrit, Mandala is the energy center. Here, Mandala is the command center that unifies ROCm, Triton, HIP, PyTorch & TensorFlow into one GUI — so you can engineer kernels and train LLMs without memorizing 1000 CLI commands.
 
-**Problem:** 90% of AI training tutorials are CUDA-only. Beginners and even pros waste days translating CUDA workflows to ROCm, writing Triton kernels by hand in CLI.
+**Problem:** AI development and training has complex tech stack, dependencies  and each tools has it's own command script. Beginners and even pros waste days for installing, setting, and trying to figure perfect tech stack / dependency workflows, writing command, code, and Triton kernels by hand in CLI.
 
 **Solution:** Mandala is a low-code GUI dashboard that:
-1.  Translates CUDA workflows to ROCm/HIP automatically
+1.  simplified GUI node workflows of ROCm/HIP automatically
 2.  Lets you develop, autotune, and deploy Triton kernels visually
 3.  Trains LLMs with PyTorch/TensorFlow directly on AMD stack (ROCm)
 
