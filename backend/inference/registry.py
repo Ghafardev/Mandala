@@ -53,16 +53,6 @@ _ADAPTERS: dict[str, ModelRuntime] = {
 }
 
 
-def get_adapter(engine: str) -> ModelRuntime:
-    """Return the registered adapter for *engine*, or a typed unavailability."""
-    adapter = _ADAPTERS.get(engine)
-    if adapter is None:
-        raise RuntimeUnavailableError(
-            f"No runtime adapter exists for engine {engine!r}."
-        )
-    return adapter
-
-
 def target_from_record(record: ModelRecord) -> LoadTarget:
     """Copy the registry facts into the adapter's load target."""
     quantization = record.quantization or "none"
@@ -108,6 +98,20 @@ def _record_info(record: ModelRecord) -> ModelRuntimeInfo:
     )
 
 
+def _summary_for(handle: LoadedModel) -> dict[str, object]:
+    return {
+        "model_id": handle.target.model_id,
+        "display_name": handle.target.display_name,
+        "engine": handle.target.engine,
+        "adapter": handle.adapter,
+        "device": handle.device,
+        "vram_used_gb": (
+            round(handle.vram_bytes / 1e9, 3) if handle.vram_bytes else None
+        ),
+        "loaded_at": handle.loaded_at,
+    }
+
+
 class ModelRuntimeManager:
     """Owns the loaded handles for one process and their registry transitions."""
 
@@ -120,6 +124,9 @@ class ModelRuntimeManager:
         self._admission = admission
         self._lock = threading.Lock()
         self._loaded: dict[str, LoadedModel] = {}
+        # Lock-free snapshot for ``/health``: reading it must never queue behind
+        # an adapter.load() that can take minutes.
+        self._summary: dict[str, object] | None = None
 
     def _adapter_for(self, engine: str) -> ModelRuntime:
         adapters = self._adapters if self._adapters is not None else _ADAPTERS
@@ -129,6 +136,11 @@ class ModelRuntimeManager:
                 f"No runtime adapter exists for engine {engine!r}."
             )
         return adapter
+
+    def _resident_summary(self) -> dict[str, object] | None:
+        """Build the health snapshot; callers must hold ``self._lock``."""
+        handle = next(iter(self._loaded.values()), None)
+        return _summary_for(handle) if handle is not None else None
 
     def load(self, db_path: str, model_id: str) -> ModelRuntimeInfo:
         """Load a registered model, refusing honestly when this host cannot."""
@@ -183,6 +195,7 @@ class ModelRuntimeManager:
                 raise RuntimeLoadError(message) from error
 
             self._loaded[model_id] = handle
+            self._summary = _summary_for(handle)
             model_registry.set_model_state(db_path, model_id, "ready")
             return _info(handle)
         finally:
@@ -220,6 +233,7 @@ class ModelRuntimeManager:
                 raise RuntimeLoadError(message) from error
 
             del self._loaded[model_id]
+            self._summary = self._resident_summary()
             return _record_info(
                 model_registry.set_model_state(db_path, model_id, "registered")
             )
@@ -227,22 +241,13 @@ class ModelRuntimeManager:
             self._lock.release()
 
     def summary(self) -> dict[str, object] | None:
-        """The resident model for ``/health.loaded_model``; ``None`` when idle."""
-        with self._lock:
-            handle = next(iter(self._loaded.values()), None)
-        if handle is None:
-            return None
-        return {
-            "model_id": handle.target.model_id,
-            "display_name": handle.target.display_name,
-            "engine": handle.target.engine,
-            "adapter": handle.adapter,
-            "device": handle.device,
-            "vram_used_gb": (
-                round(handle.vram_bytes / 1e9, 3) if handle.vram_bytes else None
-            ),
-            "loaded_at": handle.loaded_at,
-        }
+        """The resident model for ``/health.loaded_model``; ``None`` when idle.
+
+        Reads the snapshot without taking the lifecycle lock, so a health probe
+        is answered even while a load is in progress; the snapshot is replaced
+        atomically after each completed transition.
+        """
+        return self._summary
 
 
 manager = ModelRuntimeManager()

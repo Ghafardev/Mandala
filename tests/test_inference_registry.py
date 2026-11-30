@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -211,6 +212,40 @@ def test_adapter_failure_is_recorded_as_error(workspace) -> None:
     assert stored.last_error is not None
     assert "weights missing" in stored.last_error
     assert manager.summary() is None
+
+
+def test_summary_does_not_wait_for_an_in_flight_load(workspace) -> None:
+    models, db_path = workspace
+    record = _register(models, db_path, "tiny-llm")
+    load_started = threading.Event()
+    release_load = threading.Event()
+
+    class SlowEngine(FakeEngine):
+        def load(self, target: LoadTarget) -> LoadedModel:
+            load_started.set()
+            if not release_load.wait(timeout=5):
+                raise RuntimeLoadError("test did not release the load")
+            return super().load(target)
+
+    manager = _manager(SlowEngine())
+    worker = threading.Thread(target=manager.load, args=(db_path, record.id))
+    worker.start()
+    try:
+        assert load_started.wait(timeout=5)
+        observed: list[dict[str, object] | None] = []
+        reader = threading.Thread(target=lambda: observed.append(manager.summary()))
+        reader.start()
+        reader.join(timeout=1.0)
+
+        assert not reader.is_alive(), "summary() waited for the in-flight load"
+        assert observed == [None]
+    finally:
+        release_load.set()
+        worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert manager.summary() is not None
+    assert manager.summary()["model_id"] == record.id
 
 
 def test_unload_refuses_a_model_that_is_not_loaded(workspace) -> None:
