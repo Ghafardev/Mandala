@@ -38,10 +38,12 @@
 ```bash
 git clone https://github.com/Ghafardev/Mandala.git
 cd Mandala
-npm install
-npm run dev
-# backend
+
+# Python engine — the dev command below starts it, so install it first.
 python -m venv .venv
-source .venv/bin/activate # or .venv\Scripts\Activate on Windows
+source .venv/bin/activate    # or .venv\Scripts\activate on Windows
 pip install -r requirements.txt
-python main-api.py
+
+npm install
+npm run dev   # FastAPI on :8000 and the UI on :3000, behind a health gate
+```

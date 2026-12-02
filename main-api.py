@@ -23,11 +23,13 @@ from backend.runtime import (
     detect_runtime_capability,
     execute_compile_request,
 )
-from backend.copilot_agent import create_pydantic_ai_agent, fallback_copilot_diagnosis
+from backend.copilot_agent import create_pydantic_ai_agent
 from backend.copilot_status import detect_copilot_runtime
 from backend.telemetry_hub import TelemetryHub
 
+from backend.routers import copilot as copilot_routes
 from backend.routers.auth import router as auth_router
+from backend.routers.chat import router as chat_router
 from backend.routers.models import router as models_router
 from backend.routers.task import task_router
 from backend.database import initialize_database
@@ -35,6 +37,7 @@ from backend.inference.registry import loaded_model_summary
 from backend.model_registry import reset_transient_model_states
 from backend.security import DB_PATH
 from backend.telemetry import normalize_nvml_devices, normalize_rocm_smi_json
+from backend.telemetry_processes import ProcessAttributionCache
 
 
 @asynccontextmanager
@@ -70,15 +73,12 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(task_router)
 app.include_router(models_router)
+app.include_router(chat_router)
+app.include_router(copilot_routes.router)
 
 # Initialize Pydantic AI agent if available
 copilot_agent = create_pydantic_ai_agent()
-
-
-class CopilotChatRequest(BaseModel):
-    message: str
-    conversation_history: Optional[list] = []
-    current_kernel_context: Optional[Dict[str, Any]] = None
+copilot_routes.copilot_agent = copilot_agent
 
 
 def get_cpu_telemetry() -> Dict[str, Any]:
@@ -227,9 +227,25 @@ def get_gpu_telemetry_universal() -> Dict[str, Any]:
         },
     }
 
+# Attribution costs a second vendor command and changes slowly, so it keeps its
+# own cadence instead of stretching the ~1 Hz frame the sparklines assume.
+process_attribution = ProcessAttributionCache(
+    config.process_attribution_interval_seconds()
+)
+
+
 def sample_telemetry_frame() -> Dict[str, Any]:
-    """Blocking hardware read, executed by the hub in a worker thread."""
-    return {**get_gpu_telemetry_universal(), "cpu": get_cpu_telemetry()}
+    """Blocking hardware read, executed by the hub in a worker thread.
+
+    GPU and CPU readings are taken on every frame; per-process attribution reuses
+    the last known list between its own, slower refreshes, so neither the vendor
+    queries nor their latency ever touch the event loop or the frame period.
+    """
+    return {
+        **get_gpu_telemetry_universal(),
+        "cpu": get_cpu_telemetry(),
+        "processes": process_attribution.read(),
+    }
 
 
 telemetry_hub = TelemetryHub(
@@ -329,77 +345,12 @@ async def compile_and_run(request_data: dict):
         raise HTTPException(status_code=500, detail=f"Kernel compilation failed: {exc}") from exc
 
 
-def build_copilot_prompt(
-    message: str,
-    conversation_history: Optional[list],
-    current_kernel_context: Optional[Dict[str, Any]],
-) -> str:
-    """Fold every declared request field into the single prompt the agent receives."""
-    sections: list = []
-
-    if current_kernel_context:
-        sections.append(
-            f"[Active kernel in GUI] {json.dumps(current_kernel_context, sort_keys=True, default=str)}"
-        )
-
-    for item in (conversation_history or [])[-6:]:
-        if not isinstance(item, dict):
-            continue
-        content = item.get("content") or item.get("text")
-        if content:
-            sections.append(f"{item.get('role', 'user')}: {content}")
-
-    sections.append(f"user: {message}")
-    return "\n\n".join(sections)
-
-
 @app.get("/api/v1/copilot/status")
 async def copilot_status():
     """Report which runtime would answer, instead of assuming the local model."""
     return await asyncio.to_thread(
         detect_copilot_runtime, agent_configured=copilot_agent is not None
     )
-
-
-@app.post("/api/v1/copilot/chat")
-async def copilot_chat(request: CopilotChatRequest):
-    """Pydantic AI agent for diagnosing kernel errors and suggesting block/grid sizes."""
-    user_query = request.message
-    current_kernel = request.current_kernel_context
-    agent_prompt = build_copilot_prompt(
-        user_query, request.conversation_history, current_kernel
-    )
-
-    # Try Pydantic AI agent connected to local Ollama (qwen3.5:b)
-    if copilot_agent:
-        try:
-            result = await copilot_agent.run(agent_prompt)
-
-            # Pydantic AI V2 exposes ``output``; older releases used ``data``.
-            output = getattr(result, "output", None)
-            if output is None:
-                output = result.data
-
-            diagnosis = (
-                output.model_dump()
-                if hasattr(output, "model_dump")
-                else output.dict()
-            )
-
-            return {
-                "source": "pydantic_ai_ollama",
-                "diagnosis": diagnosis,
-            }
-        
-        except Exception as err:
-            # Fallback gracefully, but leave a trace of why the model was skipped.
-            print(f"Copilot agent unavailable, using rule engine: {err}")
-
-    fallback_data = fallback_copilot_diagnosis(user_query, current_kernel)
-    return {
-        "source": "pydantic_ai_rule_engine",
-        "diagnosis": fallback_data
-    }
 
 
 if __name__ == "__main__":

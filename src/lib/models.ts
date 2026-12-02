@@ -74,6 +74,18 @@ export interface ModelRecord {
   created_at: string | null;
 }
 
+export interface ModelRuntimeInfo {
+  model_id: string;
+  display_name: string;
+  state: string;
+  engine: string;
+  adapter: string | null;
+  device: string | null;
+  vram_used_gb: number | null;
+  loaded_at: string | null;
+  last_error: string | null;
+}
+
 function authOptions(options: RequestInit = {}): RequestInit {
   return { credentials: 'include', ...options };
 }
@@ -143,6 +155,24 @@ export async function uploadGguf(file: File): Promise<string> {
   if (!response.ok) throw new Error(await readError(response));
   const payload = await response.json();
   return payload.filename as string;
+}
+
+export async function loadModel(modelId: string): Promise<ModelRuntimeInfo> {
+  const response = await fetchWithBackendFallback(
+    `/api/v1/models/${modelId}/load`,
+    authOptions({ method: 'POST' })
+  );
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+export async function unloadModel(modelId: string): Promise<ModelRuntimeInfo> {
+  const response = await fetchWithBackendFallback(
+    `/api/v1/models/${modelId}/unload`,
+    authOptions({ method: 'POST' })
+  );
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
 }
 
 export async function deleteModel(modelId: string): Promise<ModelRecord> {

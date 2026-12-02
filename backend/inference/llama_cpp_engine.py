@@ -7,10 +7,19 @@ GPU offload is used only when the installed llama.cpp build reports support.
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Iterator
 from importlib.util import find_spec
 from pathlib import Path
 
-from .base import LoadedModel, LoadTarget, ModelRuntime, RuntimeLoadError
+from .base import (
+    GenerationRequest,
+    LoadedModel,
+    LoadTarget,
+    ModelRuntime,
+    RuntimeGenerationError,
+    RuntimeLoadError,
+)
 
 
 class LlamaCppEngine(ModelRuntime):
@@ -56,6 +65,32 @@ class LlamaCppEngine(ModelRuntime):
             device="gpu" if supports_gpu else "cpu",
             handle=model,
         )
+
+    def generate_stream(
+        self,
+        loaded: LoadedModel,
+        request: GenerationRequest,
+        stop: threading.Event | None = None,
+    ) -> Iterator[str]:
+        model = loaded.handle
+        if model is None:
+            raise RuntimeGenerationError(
+                "The model handle is no longer resident; load the model again."
+            )
+
+        stream = model.create_completion(
+            prompt=request.prompt,
+            max_tokens=request.max_new_tokens,
+            temperature=request.temperature,
+            top_p=request.top_p,
+            stream=True,
+        )
+        for chunk in stream:
+            if stop is not None and stop.is_set():
+                break
+            text = (chunk.get("choices") or [{}])[0].get("text") or ""
+            if text:
+                yield text
 
     def unload(self, loaded: LoadedModel) -> None:
         handle = loaded.handle

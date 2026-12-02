@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, ClassVar
@@ -23,6 +25,10 @@ class RuntimeAdmissionError(RuntimeLoadError):
     """This host cannot hold the model right now (no GPU, not enough free VRAM)."""
 
 
+class RuntimeGenerationError(RuntimeError):
+    """A generation attempt the runtime could not finish, with a readable reason."""
+
+
 @dataclass(frozen=True, slots=True)
 class LoadTarget:
     """The registry facts an adapter needs to load a model."""
@@ -37,6 +43,16 @@ class LoadTarget:
     context_length: int | None
     params_billions: float | None
     architecture: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class GenerationRequest:
+    """One sampling request against a resident handle."""
+
+    prompt: str
+    max_new_tokens: int = 256
+    temperature: float = 0.7
+    top_p: float = 0.9
 
 
 @dataclass(slots=True)
@@ -58,7 +74,8 @@ class ModelRuntime:
 
     ``load`` returns a real handle or raises a :class:`RuntimeLoadError`
     subclass; it never returns a placeholder the registry could mistake for a
-    resident model.
+    resident model. ``generate_stream`` is a blocking generator: callers run it
+    off the event loop.
     """
 
     engine: ClassVar[str]
@@ -72,6 +89,23 @@ class ModelRuntime:
 
     def unload(self, loaded: LoadedModel) -> None:
         raise NotImplementedError
+
+    def generate_stream(
+        self,
+        loaded: LoadedModel,
+        request: GenerationRequest,
+        stop: threading.Event | None = None,
+    ) -> Iterator[str]:
+        """Yield text deltas until the model stops or ``stop`` is set.
+
+        Raises :class:`RuntimeGenerationError` when the handle is gone or the
+        engine fails mid-stream; earlier deltas stay valid.
+        """
+        raise NotImplementedError
+
+    def count_tokens(self, loaded: LoadedModel, text: str) -> int | None:
+        """Token count for *text* with this engine's tokenizer, when it has one."""
+        return None
 
     def _require_available(self) -> None:
         reason = self.unavailable_reason()

@@ -12,6 +12,7 @@ ENV_NAMES = (
     "MANDALA_COPILOT_MODEL",
     "MANDALA_OLLAMA_URL",
     "MANDALA_TELEMETRY_INTERVAL",
+    "MANDALA_PROCESS_INTERVAL",
     "MANDALA_COOKIE_SECURE",
     "MANDALA_SECRET_KEY",
     "MANDALA_DB_PATH",
@@ -36,6 +37,7 @@ def test_defaults_when_nothing_is_configured(monkeypatch: pytest.MonkeyPatch) ->
     assert config.copilot_model() == "qwen3.5:b"
     assert config.ollama_url() == "http://localhost:11434/v1"
     assert config.telemetry_interval_seconds() == 1.0
+    assert config.process_attribution_interval_seconds() == 5.0
     assert config.cookie_secure() is False
     assert config.secret_key() == config.DEFAULT_SECRET_KEY
     assert config.db_path() == str(config.PROJECT_ROOT / "backend" / "db" / "mandala.db")
@@ -67,6 +69,18 @@ def test_telemetry_interval_never_returns_a_meaningless_value(
     monkeypatch.setenv("MANDALA_TELEMETRY_INTERVAL", raw)
 
     assert config.telemetry_interval_seconds() == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("2", 2.0), ("not-a-number", 5.0), ("0", 1.0), ("-3", 1.0)],
+)
+def test_process_interval_never_returns_a_meaningless_value(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: float
+) -> None:
+    monkeypatch.setenv("MANDALA_PROCESS_INTERVAL", raw)
+
+    assert config.process_attribution_interval_seconds() == expected
 
 
 @pytest.mark.parametrize(

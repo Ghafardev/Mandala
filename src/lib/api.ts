@@ -1,3 +1,5 @@
+import { readSse } from './sse';
+
 const DEFAULT_BACKEND_URL =
   (typeof window !== 'undefined' && (window as any).__MANDALA_BACKEND_URL) ||
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_BACKEND_URL) ||
@@ -63,6 +65,68 @@ export async function fetchCopilotStatus(): Promise<CopilotStatus | null> {
     return (await response.json()) as CopilotStatus;
   } catch {
     return null;
+  }
+}
+
+export interface CopilotStreamMeta {
+  model?: string;
+  endpoint?: string;
+}
+
+export interface CopilotDiagnosisEvent {
+  source?: string;
+  diagnosis: Record<string, unknown>;
+  notice?: string;
+}
+
+export interface CopilotStreamHandlers {
+  /** The runtime about to be asked; it does not claim who will answer. */
+  onMeta?: (meta: CopilotStreamMeta) => void;
+  /** Only the diagnosis fields produced so far. */
+  onPartial?: (diagnosis: Record<string, unknown>) => void;
+  /** The model failed; the rule-engine diagnosis follows in `onDone`. */
+  onNotice?: (detail: string) => void;
+  onDone: (event: CopilotDiagnosisEvent) => void;
+}
+
+/** POST one Copilot turn and repaint as its diagnosis fields arrive. */
+export async function streamCopilotDiagnosis(
+  body: {
+    message: string;
+    conversation_history?: { role: string; content: string }[];
+    current_kernel_context?: unknown;
+  },
+  handlers: CopilotStreamHandlers
+): Promise<void> {
+  const response = await fetchWithBackendFallback('/api/v1/copilot/stream', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(`Copilot request failed (HTTP ${response.status})`);
+  }
+  if (!response.body) {
+    throw new Error('The Copilot backend returned no stream.');
+  }
+
+  let answered = false;
+  for await (const { event, data } of readSse(response.body)) {
+    if (event === 'meta') {
+      handlers.onMeta?.(data ?? {});
+    } else if (event === 'partial') {
+      handlers.onPartial?.(data?.diagnosis ?? {});
+    } else if (event === 'notice') {
+      handlers.onNotice?.(data?.detail ?? 'The local model did not answer.');
+    } else if (event === 'done') {
+      answered = true;
+      handlers.onDone(data as CopilotDiagnosisEvent);
+    }
+  }
+
+  if (!answered) {
+    throw new Error('The Copilot stream ended without a diagnosis.');
   }
 }
 

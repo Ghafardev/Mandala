@@ -19,6 +19,8 @@ DEFAULT_COPILOT_MODEL = "qwen3.5:b"
 DEFAULT_OLLAMA_URL = "http://localhost:11434/v1"
 DEFAULT_TELEMETRY_INTERVAL_SECONDS = 1.0
 MIN_TELEMETRY_INTERVAL_SECONDS = 0.05
+DEFAULT_PROCESS_INTERVAL_SECONDS = 5.0
+MIN_PROCESS_INTERVAL_SECONDS = 1.0
 
 DEFAULT_DB_PATH = PROJECT_ROOT / "backend" / "db" / "mandala.db"
 DEFAULT_MODELS_DIR = PROJECT_ROOT / "models"
@@ -76,6 +78,16 @@ def telemetry_interval_seconds() -> float:
     except ValueError:
         return DEFAULT_TELEMETRY_INTERVAL_SECONDS
     return max(MIN_TELEMETRY_INTERVAL_SECONDS, interval)
+
+
+def process_attribution_interval_seconds() -> float:
+    """Seconds between per-process VRAM refreshes, slower than the frame itself."""
+    raw = _raw("MANDALA_PROCESS_INTERVAL", str(DEFAULT_PROCESS_INTERVAL_SECONDS))
+    try:
+        interval = float(raw)
+    except ValueError:
+        return DEFAULT_PROCESS_INTERVAL_SECONDS
+    return max(MIN_PROCESS_INTERVAL_SECONDS, interval)
 
 
 def cookie_secure() -> bool:

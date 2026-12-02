@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Iterator
 from importlib.util import find_spec
 from pathlib import Path
 
 from .base import (
+    GenerationRequest,
     LoadedModel,
     LoadTarget,
     ModelRuntime,
     RuntimeAdmissionError,
+    RuntimeGenerationError,
     RuntimeLoadError,
 )
 
@@ -86,6 +90,98 @@ class TransformersEngine(ModelRuntime):
             handle=(model, tokenizer),
             vram_bytes=vram_bytes or None,
         )
+
+    def generate_stream(
+        self,
+        loaded: LoadedModel,
+        request: GenerationRequest,
+        stop: threading.Event | None = None,
+    ) -> Iterator[str]:
+        """Stream one reply with ``TextIteratorStreamer`` on a worker thread."""
+        handle = loaded.handle
+        if not isinstance(handle, tuple) or len(handle) != 2:
+            raise RuntimeGenerationError(
+                "The model handle is no longer resident; load the model again."
+            )
+        model, tokenizer = handle
+
+        from transformers import (
+            StoppingCriteria,
+            StoppingCriteriaList,
+            TextIteratorStreamer,
+        )
+
+        encoded = tokenizer(request.prompt, return_tensors="pt")
+        device = getattr(model, "device", None)
+        if device is not None:
+            encoded = {key: value.to(device) for key, value in encoded.items()}
+
+        class StopRequested(StoppingCriteria):
+            """Let a disconnected client end the loop at the next step."""
+
+            def __call__(self, input_ids, scores, **kwargs) -> bool:
+                return stop is not None and stop.is_set()
+
+        streamer = TextIteratorStreamer(
+            tokenizer, skip_prompt=True, skip_special_tokens=True
+        )
+        kwargs: dict[str, object] = {
+            **encoded,
+            "streamer": streamer,
+            "max_new_tokens": request.max_new_tokens,
+            "stopping_criteria": StoppingCriteriaList([StopRequested()]),
+        }
+        if request.temperature > 0:
+            kwargs.update(
+                do_sample=True,
+                temperature=request.temperature,
+                top_p=request.top_p,
+            )
+        else:
+            kwargs["do_sample"] = False
+
+        pad_token_id = tokenizer.pad_token_id
+        if pad_token_id is not None:
+            kwargs["pad_token_id"] = pad_token_id
+        elif tokenizer.eos_token_id is not None:
+            kwargs["pad_token_id"] = tokenizer.eos_token_id
+
+        failure: list[BaseException] = []
+
+        def run() -> None:
+            try:
+                model.generate(**kwargs)
+            except BaseException as error:  # reported to the consumer below
+                failure.append(error)
+            finally:
+                streamer.end()
+
+        worker = threading.Thread(
+            target=run, name="mandala-generate", daemon=True
+        )
+        worker.start()
+        try:
+            for delta in streamer:
+                if delta:
+                    yield delta
+        finally:
+            # A closed consumer stops the loop through ``stop``; do not wait on
+            # a generate() that may still be finishing its current step.
+            worker.join(timeout=5)
+
+        if failure:
+            raise RuntimeGenerationError(
+                f"transformers generation failed: {failure[0]}"
+            ) from failure[0]
+
+    def count_tokens(self, loaded: LoadedModel, text: str) -> int | None:
+        handle = loaded.handle
+        if not isinstance(handle, tuple) or len(handle) != 2:
+            return None
+        try:
+            return len(handle[1].encode(text, add_special_tokens=False))
+        except Exception:  # pragma: no cover - a tokenizer that cannot encode
+            return None
 
     def unload(self, loaded: LoadedModel) -> None:
         handle = loaded.handle

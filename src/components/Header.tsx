@@ -10,8 +10,8 @@ import {
 import { copilotStatusLabel, type CopilotStatus, type RuntimeCapabilityState } from '../lib/api';
 
 interface HeaderProps {
-    activeView?: 'workflow' | '3d-mandala';
-    onToggleView?: (view: 'workflow' | '3d-mandala') => void;
+    activeView?: 'workflow' | '3d-mandala' | 'chat';
+    onToggleView?: (view: 'workflow' | '3d-mandala' | 'chat') => void;
     onRunKernel?: () => void;
     isCompiling?: boolean;
     isCopilotOpen?: boolean;
@@ -126,6 +126,20 @@ export const Header: React.FC<HeaderProps> = ({
             <span>☸️</span>
             <span className="hidden sm:inline">3D Mandala View</span>
             <span className="sm:hidden">3D Mandala</span>
+          </button>
+
+          <button
+            onClick={() => onToggleView('chat')}
+            className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
+              activeView === 'chat'
+                ? 'bg-cyan-500/15 border border-cyan-500/40 text-cyan-200 shadow-sm font-semibold'
+                : 'text-zinc-400 hover:text-cyan-300 hover:bg-zinc-800/40'
+            }`}
+            title="Chat with the loaded model"
+          >
+            <span>💬</span>
+            <span className="hidden sm:inline">Model Chat</span>
+            <span className="sm:hidden">Chat</span>
           </button>
         </div>
       )}

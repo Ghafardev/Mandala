@@ -276,6 +276,17 @@ class ModelRuntimeManager:
         finally:
             self._lock.release()
 
+    def resident(self, model_id: str) -> tuple[ModelRuntime, LoadedModel] | None:
+        """The adapter and live handle serving *model_id*, or ``None``.
+
+        A plain dictionary read, so a stream can look up its engine without
+        queueing behind the lifecycle lock.
+        """
+        handle = self._loaded.get(model_id)
+        if handle is None or handle.handle is None:
+            return None
+        return self._adapter_for(handle.target.engine), handle
+
     def summary(self) -> dict[str, object] | None:
         """The resident model for ``/health.loaded_model``; ``None`` when idle.
 
@@ -303,3 +314,7 @@ def unload_model(db_path: str, model_id: str) -> ModelRuntimeInfo:
 
 def loaded_model_summary() -> dict[str, object] | None:
     return manager.summary()
+
+
+def resident_engine(model_id: str) -> tuple[ModelRuntime, LoadedModel] | None:
+    return manager.resident(model_id)

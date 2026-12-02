@@ -108,6 +108,26 @@ export interface GpuTelemetry {
   spec_source?: 'product_spec' | null;
 }
 
+export interface GpuProcess {
+  pid: number;
+  name: string;
+  /** Vendor device id ("0", "card1"); empty when the query reports none. */
+  gpu_id: string;
+  /** null when the driver refused to report a figure for this process. */
+  vram_used_gb: number | null;
+}
+
+/**
+ * Which process holds GPU memory. `available` is only true when a vendor tool
+ * actually listed a row, so `items` is never empty while it is true.
+ */
+export interface ProcessAttribution {
+  available: boolean;
+  source: string | null;
+  note: string | null;
+  items: GpuProcess[];
+}
+
 export interface CpuSpecs {
   cpu_model: string;
   physical_cores: number | null;
@@ -134,6 +154,7 @@ export interface TelemetryPayload {
   timestamp: number;
   gpus: GpuTelemetry[];
   cpu?: CpuTelemetry;
+  processes?: ProcessAttribution;
 }
 
 export interface ChatMessage {

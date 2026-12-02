@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Cpu,
   AlertTriangle,
+  Boxes,
 } from 'lucide-react';
 import type { CpuTelemetry, GpuTelemetry, TelemetryPayload } from '../types';
 
@@ -136,6 +137,19 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
   const tempJunction = positiveOrNull(gpu?.temp_junction_c);
   const powerWatts = positiveOrNull(gpu?.power_watts);
   const powerCapWatts = positiveOrNull(gpu?.power_cap_watts);
+
+  // Per-process attribution: biggest consumer first, unknown figures last.
+  const processes = telemetry?.processes;
+  const processRows = (processes?.items ?? [])
+    .slice()
+    .sort((left, right) => (right.vram_used_gb ?? 0) - (left.vram_used_gb ?? 0));
+  const attributedGb = processRows.reduce(
+    (sum, row) => sum + (row.vram_used_gb ?? 0),
+    0
+  );
+
+  // A row whose VRAM the driver refused to report must not count as 0 GB.
+  const unknownProcesses = processRows.filter((row) => row.vram_used_gb === null).length;
 
   const cpu: CpuTelemetry | undefined = telemetry?.cpu;
 
@@ -427,6 +441,63 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
                 {powerWatts === null ? UNKNOWN : `${powerWatts.toFixed(0)}W`} /{' '}
                 {powerCapWatts === null ? UNKNOWN : `${powerCapWatts.toFixed(0)}W`}
               </span>
+            </div>
+
+            {/* Which process holds the GPU memory (device totals above cannot say) */}
+            <div className="space-y-1 border-t border-zinc-800/80 pt-2">
+              <div className="flex items-center justify-between font-mono text-[10px]">
+                <span className="flex items-center gap-1 text-zinc-300">
+                  <Boxes className="h-3 w-3 text-[#FFB703]" />
+                  VRAM by process
+                </span>
+                <span
+                  className="text-zinc-500"
+                  title={processes?.source ?? processes?.note ?? undefined}
+                >
+                  {!processes?.available
+                    ? NOT_REPORTED
+                    : unknownProcesses > 0
+                      ? `${attributedGb.toFixed(2)} GB + ${unknownProcesses} unknown`
+                      : `${attributedGb.toFixed(2)} GB attributed`}
+                </span>
+              </div>
+
+              {!processes?.available ? (
+                <div className="font-mono text-[10px] leading-relaxed text-zinc-500">
+                  {processes?.note ?? 'Process attribution is unavailable.'}
+                </div>
+              ) : (
+                processRows.map((row) => (
+                  <div
+                    key={`${row.pid}-${row.gpu_id}`}
+                    className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-2 font-mono text-[10px]"
+                  >
+                    <span
+                      className="truncate text-zinc-300"
+                      title={row.gpu_id ? `${row.name} on GPU ${row.gpu_id}` : row.name}
+                    >
+                      {row.name}
+                    </span>
+                    {/* The pid stays outside the truncating column: it is the part you act on. */}
+                    <span className="shrink-0 text-zinc-500">pid {row.pid}</span>
+                    <span
+                      className={`shrink-0 text-right ${
+                        row.vram_used_gb === null ? 'text-zinc-600' : 'text-[#FFD700]'
+                      }`}
+                      title={
+                        row.vram_used_gb === null
+                          ? 'The driver did not report VRAM for this pid'
+                          : undefined
+                      }
+                    >
+                      {row.vram_used_gb === null
+                        ? UNKNOWN
+                        : `${row.vram_used_gb.toFixed(2)} GB`}
+                    </span>
+                  </div>
+                ))
+              )}
+
             </div>
               </>
             ) : (

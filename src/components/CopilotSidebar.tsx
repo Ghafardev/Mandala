@@ -17,7 +17,7 @@ import ReactMarkdown from 'react-markdown';
 import {
   copilotStatusLabel,
   DEFAULT_BACKEND,
-  fetchWithBackendFallback,
+  streamCopilotDiagnosis,
   type CopilotStatus,
   type RuntimeCapabilityState,
 } from '../lib/api';
@@ -60,7 +60,10 @@ function formatDiagnosis(payload: any): string {
     return payload?.response || payload?.message || 'Copilot returned an empty diagnosis.';
   }
 
-  const sections: string[] = [`### ${diagnosis.summary || 'Kernel diagnosis'}`];
+  const sections: string[] = [];
+  // A streamed partial has no source yet; never claim one before `done` names it.
+  if (typeof payload?.notice === 'string') sections.push(`> ${payload.notice}`);
+  sections.push(`### ${diagnosis.summary || 'Kernel diagnosis'}`);
 
   const tuning: string[] = [];
   if (diagnosis.suggested_block_m != null) tuning.push(`- \`BLOCK_SIZE_M = ${diagnosis.suggested_block_m}\``);
@@ -84,9 +87,9 @@ function formatDiagnosis(payload: any): string {
     pydantic_ai_ollama: 'local model',
     pydantic_ai_rule_engine: 'deterministic rule engine (no LLM)',
   };
-  sections.push(
-    `_source: ${sourceLabels[payload?.source] ?? payload?.source ?? 'mandala-copilot'}_`
-  );
+  if (payload?.source) {
+    sections.push(`_source: ${sourceLabels[payload.source] ?? payload.source}_`);
+  }
   return sections.join('\n\n');
 }
 
@@ -142,6 +145,7 @@ I can assist you with:
 
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [streamingId, setStreamingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -187,48 +191,58 @@ I can assist you with:
     if (!customText) setInputMessage('');
     setIsLoading(true);
 
+    // One bubble per turn, rewritten as the diagnosis fills in.
+    const botId = `bot-${Date.now()}`;
+    setStreamingId(botId);
+    let notice: string | null = null;
+
+    const showDiagnosis = (payload: unknown) => {
+      const content = formatDiagnosis(payload);
+      const timestamp = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setMessages((prev) => {
+        if (prev.some((message) => message.id === botId)) {
+          return prev.map((message) =>
+            message.id === botId ? { ...message, content } : message
+          );
+        }
+        const botMsg: Message = {
+          id: botId,
+          role: 'assistant',
+          content,
+          timestamp,
+          model: copilotLabel,
+        };
+        return [...prev, botMsg];
+      });
+    };
+
     try {
-      // Connect to http://localhost:8000/api/v1/copilot/chat (with fallback)
-      const response = await fetchWithBackendFallback('/api/v1/copilot/chat', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      await streamCopilotDiagnosis(
+        {
           message: text,
           conversation_history: messages.map((m) => ({ role: m.role, content: m.content })),
           current_kernel_context: telemetryContext ?? undefined,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Copilot request failed (HTTP ${response.status})`);
-      }
-
-      const data = await response.json();
-      const replyContent = formatDiagnosis(data);
-
-      const botMsg: Message = {
-        id: `bot-${Date.now()}`,
-        role: 'assistant',
-        content: replyContent,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        model: copilotLabel,
-      };
-
-      setMessages((prev) => [...prev, botMsg]);
-    } catch (err: any) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: 'assistant',
-          content: `Unable to reach the Mandala Copilot API (http://localhost:8000/api/v1/copilot/chat): ${err.message}. Ensure main-api.py is running.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          model: copilotLabel,
         },
-      ]);
+        {
+          onPartial: (diagnosis) => showDiagnosis({ diagnosis }),
+          onNotice: (detail) => {
+            notice = detail;
+          },
+          onDone: (payload) => showDiagnosis(notice ? { ...payload, notice } : payload),
+        }
+      );
+    } catch (err: any) {
+      showDiagnosis({
+        diagnosis: {
+          summary: `Unable to reach the Mandala Copilot API (${DEFAULT_BACKEND}/api/v1/copilot/stream): ${err.message}. Ensure main-api.py is running.`,
+        },
+      });
     } finally {
       setIsLoading(false);
+      setStreamingId(null);
     }
   };
 
@@ -375,7 +389,7 @@ I can assist you with:
           </div>
         ))}
 
-        {isLoading && (
+        {isLoading && !messages.some((m) => m.id === streamingId) && (
           <div className="flex flex-col space-y-1.5 items-start">
             <div className="flex items-center gap-1.5 text-[10px] text-zinc-400 font-mono px-1">
               <Sparkles className="h-3 w-3 text-cyan-400 animate-spin" />

@@ -6,6 +6,7 @@ import { CopilotSidebar } from './components/CopilotSidebar';
 import { Mandala3DGraphView } from './components/mandala3d/Mandala3DGraphView';
 import { EnvironmentStatusBanner } from './components/EnvironmentStatusBanner';
 import { AddModelModal } from './components/models/AddModelModal';
+import { ChatView } from './components/chat/ChatView';
 import {
   copilotStatusLabel,
   createTelemetryWebSocket,
@@ -25,7 +26,9 @@ import {
 import type { TelemetryPayload } from './types';
 
 export default function App() {
-  const [activeView, setActiveView] = useState<'workflow' | '3d-mandala'>('workflow');
+  const [activeView, setActiveView] = useState<'workflow' | '3d-mandala' | 'chat'>(
+    'workflow'
+  );
   const [isCompiling, setIsCompiling] = useState(false);
   const [isCopilotOpen, setIsCopilotOpen] = useState(true);
   const [isTelemetryOpen, setIsTelemetryOpen] = useState(true);
@@ -187,7 +190,7 @@ export default function App() {
               />
             )}
           </div>
-        ) : (
+        ) : activeView === '3d-mandala' ? (
           /* 3D Mandala Graph View Page */
           <div className="flex-1 relative h-full w-full overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             <Mandala3DGraphView
@@ -195,6 +198,11 @@ export default function App() {
               isCompiling={isCompiling}
               runtimeCapability={runtimeCapability}
             />
+          </div>
+        ) : (
+          /* Model Chat: registered models, load/unload, one thread */
+          <div className="relative h-full w-full overflow-hidden">
+            <ChatView onLogMessage={addLogMessage} />
           </div>
         )}
 
