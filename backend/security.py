@@ -191,19 +191,9 @@ async def get_current_user(request: Request) -> str:
 
     # A password change bumps the account's version, which signs out every
     # token minted before it — including one the browser still holds.
-    version = payload.get("ver", 0)
-    current = _token_version(username)
-    if current is None or not isinstance(version, int) or version != current:
+    if payload.get("ver", 0) != _token_version(username):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session ended. Please login again.",
         )
     return username
-
-
-async def get_optional_user(request: Request) -> str | None:
-    """Same as :func:`get_current_user` but returns ``None`` instead of raising."""
-    try:
-        return await get_current_user(request)
-    except HTTPException:
-        return None

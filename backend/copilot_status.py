@@ -84,8 +84,7 @@ def detect_copilot_runtime(
         "detail": "",
     }
 
-    result["allowed"] = is_model_allowed(model)
-    if not result["allowed"]:
+    if not is_model_allowed(model):
         result["detail"] = (
             f"'{model}' is not in MANDALA_COPILOT_ALLOWED_MODELS; replies come "
             "from the deterministic rule engine."

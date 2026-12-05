@@ -23,48 +23,51 @@ def append_message(
     *,
     diagnosis: dict[str, Any] | None = None,
 ) -> None:
-    """Record one turn; never raises into the request that produced it."""
-    try:
-        with sqlite3.connect(db_path) as connection:
-            connection.execute(
-                """
-                INSERT INTO copilot_messages (id, user_id, role, content, diagnosis_json)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    str(uuid.uuid4()),
-                    user_id,
-                    role,
-                    content,
-                    json.dumps(diagnosis, default=str) if diagnosis else None,
-                ),
-            )
-            connection.commit()
-    except sqlite3.Error:  # pragma: no cover - history is best effort
-        pass
+    """Record one turn; the caller decides whether a failed write may surface."""
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            INSERT INTO copilot_messages (id, user_id, role, content, diagnosis_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                str(uuid.uuid4()),
+                user_id,
+                role,
+                content,
+                json.dumps(diagnosis, default=str) if diagnosis else None,
+            ),
+        )
+        connection.commit()
 
 
 def list_messages(db_path: str, user_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
-    """The newest *limit* turns for *user_id*, oldest first."""
+    """The newest *limit* turns for *user_id*, oldest first.
+
+    Assistant rows store the ``{source, diagnosis}`` payload that was streamed,
+    so this unpacks it: callers get the diagnosis fields and the source that
+    answered, not the envelope.
+    """
     with sqlite3.connect(db_path) as connection:
         connection.row_factory = sqlite3.Row
         rows = connection.execute(
             """
-            SELECT * FROM (
-                SELECT rowid AS seq, * FROM copilot_messages WHERE user_id = ?
-                ORDER BY created_at DESC, rowid DESC LIMIT ?
-            ) ORDER BY created_at, seq
+            SELECT * FROM copilot_messages WHERE user_id = ?
+            ORDER BY created_at DESC, rowid DESC LIMIT ?
             """,
             (user_id, limit),
         ).fetchall()
+
     messages: list[dict[str, Any]] = []
-    for row in rows:
+    for row in reversed(rows):
         item = dict(row)
         raw = item.pop("diagnosis_json", None)
         try:
-            item["diagnosis"] = json.loads(raw) if raw else None
+            stored = json.loads(raw) if raw else None
         except (TypeError, ValueError):
-            item["diagnosis"] = None
-        item["source"] = (item["diagnosis"] or {}).get("source")
+            stored = None
+        envelope = stored if isinstance(stored, dict) else {}
+        item["diagnosis"] = envelope.get("diagnosis")
+        item["source"] = envelope.get("source")
         messages.append(item)
     return messages

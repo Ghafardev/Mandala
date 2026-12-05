@@ -98,8 +98,9 @@ def test_turns_are_stored_per_account_and_replayed(api) -> None:
     assert [message["role"] for message in history] == ["user", "assistant"]
     assert history[0]["content"] == "why is my kernel slow?"
     assert history[1]["source"] == "pydantic_ai_rule_engine"
-    assert isinstance(history[1]["diagnosis"], dict)
-    assert history[1]["content"]
+    # The replayed diagnosis is the model payload, not the stored envelope.
+    assert history[1]["diagnosis"]["summary"] == history[1]["content"]
+    assert history[1]["diagnosis"]["suggested_block_m"]
 
     # And another account sees nothing of it.
     api.current["user"] = "someone-else"

@@ -7,6 +7,7 @@ import { Mandala3DGraphView } from './components/mandala3d/Mandala3DGraphView';
 import { EnvironmentStatusBanner } from './components/EnvironmentStatusBanner';
 import { AddModelModal } from './components/models/AddModelModal';
 import { TaskHistoryModal } from './components/TaskHistoryModal';
+import { AccountModal } from './components/AccountModal';
 import { ChatView } from './components/chat/ChatView';
 import {
   copilotStatusLabel,
@@ -38,6 +39,7 @@ export default function App() {
   const [isTelemetryOpen, setIsTelemetryOpen] = useState(true);
   const [isAddModelOpen, setIsAddModelOpen] = useState(false);
   const [isTaskHistoryOpen, setIsTaskHistoryOpen] = useState(false);
+  const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [externalPrompt, setExternalPrompt] = useState<string | null>(null);
   const [attachedKernelRun, setAttachedKernelRun] = useState<KernelRunRef | null>(null);
   const [runtimeCapability, setRuntimeCapability] = useState<RuntimeCapabilityState | null>(null);
@@ -184,6 +186,7 @@ export default function App() {
         onToggleTelemetry={() => setIsTelemetryOpen(!isTelemetryOpen)}
         onAddModel={() => setIsAddModelOpen(true)}
         onOpenTaskHistory={() => setIsTaskHistoryOpen(true)}
+        onOpenAccount={() => setIsAccountOpen(true)}
         runtimeCapability={runtimeCapability}
         copilotStatus={copilotStatus}
         loadedModel={loadedModel}
@@ -203,6 +206,8 @@ export default function App() {
         opened={isTaskHistoryOpen}
         onClose={() => setIsTaskHistoryOpen(false)}
       />
+
+      <AccountModal opened={isAccountOpen} onClose={() => setIsAccountOpen(false)} />
 
       <EnvironmentStatusBanner runtimeCapability={runtimeCapability} telemetry={gpuTelemetry} />
 

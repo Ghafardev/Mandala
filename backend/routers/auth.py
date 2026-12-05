@@ -324,15 +324,13 @@ async def change_password(
                 detail="Current password is incorrect.",
             )
 
-        await db.execute(
-            "UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
-            (hash_password(payload.new_password), row["id"]),
-        )
-        await db.commit()
         async with db.execute(
-            "SELECT token_version FROM users WHERE id = ?", (row["id"],)
+            "UPDATE users SET password_hash = ?, token_version = token_version + 1 "
+            "WHERE id = ? RETURNING token_version",
+            (hash_password(payload.new_password), row["id"],),
         ) as cursor:
             version_row = await cursor.fetchone()
+        await db.commit()
 
     _set_session_cookie(response, current_user, int(version_row[0]))
     return {

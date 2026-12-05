@@ -8,6 +8,7 @@ import {
     RotateCcw,
     Boxes,
     History,
+    UserRound,
 } from 'lucide-react';
 import {
     copilotStatusLabel,
@@ -28,6 +29,7 @@ interface HeaderProps {
     onResetNodes?: () => void;
     onAddModel?: () => void;
     onOpenTaskHistory?: () => void;
+    onOpenAccount?: () => void;
     runtimeCapability?: RuntimeCapabilityState | null;
     copilotStatus?: CopilotStatus | null;
     loadedModel?: LoadedModelSummary | null;
@@ -45,6 +47,7 @@ export const Header: React.FC<HeaderProps> = ({
     onResetNodes,
     onAddModel,
     onOpenTaskHistory,
+    onOpenAccount,
     runtimeCapability,
     copilotStatus,
     loadedModel,
@@ -248,6 +251,17 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
             <span>Mandala Copilot</span>
+          </button>
+        )}
+
+        {onOpenAccount && (
+          <button
+            onClick={onOpenAccount}
+            title="Account & password"
+            aria-label="Account & password"
+            className="flex items-center justify-center rounded-md border border-zinc-800 bg-zinc-900/80 p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 transition"
+          >
+            <UserRound className="h-4 w-4" />
           </button>
         )}
       </div>

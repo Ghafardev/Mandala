@@ -15,14 +15,14 @@ _USAGE: dict[tuple[str, str], int] = {}
 _LOCK = Lock()
 
 
-def consume(user_id: str, limit: int, *, today: date | None = None) -> bool:
+def consume(user_id: str, limit: int) -> bool:
     """Take one reply from *user_id*'s allowance; ``False`` when it is spent.
 
     ``limit <= 0`` means unlimited and is never counted.
     """
     if limit <= 0:
         return True
-    day = (today or date.today()).isoformat()
+    day = date.today().isoformat()
     key = (user_id, day)
     with _LOCK:
         used = _USAGE.get(key, 0)

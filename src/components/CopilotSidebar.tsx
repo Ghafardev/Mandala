@@ -2,15 +2,10 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Sparkles,
   Send,
-  Bot,
-  User,
-  Zap,
   X,
   Copy,
   Check,
   RotateCcw,
-  Terminal,
-  Code2,
   Cpu,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -176,10 +171,7 @@ I can assist you with:
   }, [copilotStatus]);
 
   // Replay the account's persisted turns once, after the greeting.
-  const historyLoaded = useRef(false);
   useEffect(() => {
-    if (historyLoaded.current) return;
-    historyLoaded.current = true;
     let active = true;
     fetchCopilotHistory()
       .then((turns) => {
@@ -196,9 +188,6 @@ I can assist you with:
             timestamp: historyTimestamp(turn.created_at),
           })),
         ]);
-      })
-      .catch(() => {
-        // History is convenience; a failure must not disturb the chat.
       });
     return () => {
       active = false;

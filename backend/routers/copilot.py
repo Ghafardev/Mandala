@@ -57,7 +57,7 @@ copilot_agent: Any | None = None
 
 class CopilotChatRequest(BaseModel):
     message: str
-    conversation_history: Optional[list] = []
+    conversation_history: Optional[list] = None
     current_kernel_context: Optional[Dict[str, Any]] = None
 
 
@@ -128,6 +128,16 @@ async def _remember(
         )
     except Exception:  # pragma: no cover - history is best effort
         pass
+
+
+async def _remember_answer(user: str, payload: Dict[str, Any]) -> None:
+    """Persist the assistant half of a turn (its summary and full payload)."""
+    await _remember(
+        user,
+        "assistant",
+        str(payload["diagnosis"].get("summary", "")),
+        diagnosis=payload,
+    )
 
 
 def _sse(event: str, data: Dict[str, Any]) -> str:
@@ -202,12 +212,7 @@ async def _diagnosis_events(
     if payload is None:
         payload = _rule_engine_payload(request)
 
-    await _remember(
-        user,
-        "assistant",
-        str(payload["diagnosis"].get("summary", "")),
-        diagnosis=payload,
-    )
+    await _remember_answer(user, payload)
     yield _sse("done", payload)
 
 
@@ -244,24 +249,14 @@ async def copilot_chat(
             if output is None:
                 output = result.data
             payload = {"source": "pydantic_ai_ollama", "diagnosis": _diagnosis(output)}
-            await _remember(
-                current_user,
-                "assistant",
-                str(payload["diagnosis"].get("summary", "")),
-                diagnosis=payload,
-            )
+            await _remember_answer(current_user, payload)
             return payload
         except Exception as error:
             # Fall back gracefully, but leave a trace of why the model was skipped.
             print(f"Copilot agent unavailable, using rule engine: {error}")
 
     payload = _rule_engine_payload(request)
-    await _remember(
-        current_user,
-        "assistant",
-        str(payload["diagnosis"].get("summary", "")),
-        diagnosis=payload,
-    )
+    await _remember_answer(current_user, payload)
     return payload
 
 
