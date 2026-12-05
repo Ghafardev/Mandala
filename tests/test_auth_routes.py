@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend import security
 from backend.database import initialize_database
 from backend.routers import auth as auth_module
 from backend.routers import task as task_module
@@ -20,6 +21,9 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     initialize_database(str(db_path))
     monkeypatch.setattr(auth_module, "DB_PATH", str(db_path))
     monkeypatch.setattr(task_module, "DB_PATH", str(db_path))
+    # The session check reads the account's token version from this database.
+    monkeypatch.setattr(security, "DB_PATH", str(db_path))
+    auth_module.reset_login_throttle()
 
     app = FastAPI()
     app.include_router(auth_module.router)

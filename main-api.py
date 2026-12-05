@@ -10,12 +10,14 @@ import platform
 import subprocess
 from contextlib import asynccontextmanager
 from typing import Dict, Any, Optional
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ValidationError
 
 from backend import config
+from backend.kernel_runs import record_kernel_run
 from backend.runtime import (
+    CompileCompleted,
     CompileRejected,
     CompileRunRequest,
     RuntimeStatus,
@@ -35,7 +37,11 @@ from backend.routers.task import task_router
 from backend.database import initialize_database
 from backend.inference.registry import loaded_model_summary
 from backend.model_registry import reset_transient_model_states
-from backend.security import DB_PATH
+from backend.security import (
+    DB_PATH,
+    get_current_user,
+    reject_default_secret_in_secure_mode,
+)
 from backend.telemetry import normalize_nvml_devices, normalize_rocm_smi_json
 from backend.telemetry_processes import ProcessAttributionCache
 
@@ -43,6 +49,8 @@ from backend.telemetry_processes import ProcessAttributionCache
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Create the SQLite schema and start the single telemetry sampler."""
+    # Refuse a Secure-cookie deployment signed with the shipped fallback key.
+    reject_default_secret_in_secure_mode()
     await asyncio.to_thread(initialize_database)
     # No engine handles survive a restart, so clear any stale lifecycle state.
     await asyncio.to_thread(reset_transient_model_states, DB_PATH)
@@ -309,7 +317,9 @@ async def websocket_gpu_telemetry(websocket: WebSocket):
         telemetry_hub.unsubscribe(queue)
 
 @app.post("/api/v1/triton/compile-and-run")
-async def compile_and_run(request_data: dict):
+async def compile_and_run(
+    request_data: dict, current_user: str = Depends(get_current_user)
+):
     """Evaluates a small, safe kernel request against the real runtime capability.
 
     The frontend sends either the legacy shape or the typed runtime model shape. This
@@ -336,7 +346,21 @@ async def compile_and_run(request_data: dict):
             raise HTTPException(status_code=409, detail=result.model_dump(mode="json"))
         if isinstance(result, Exception):
             raise HTTPException(status_code=500, detail=str(result))
-        return result.model_dump(mode="json")
+
+        payload = result.model_dump(mode="json")
+        if isinstance(result, CompileCompleted):
+            # The id is what the chat route resolves back into a prompt; the
+            # measured values never travel from the browser.
+            frame = telemetry_hub.latest
+            payload["run_id"] = await asyncio.to_thread(
+                record_kernel_run,
+                DB_PATH,
+                user_id=current_user,
+                request=request,
+                result=result,
+                telemetry=frame.payload if frame else None,
+            )
+        return payload
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.errors()) from exc
     except HTTPException:

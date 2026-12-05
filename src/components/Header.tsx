@@ -6,8 +6,15 @@ import {
     Play,
     Plus,
     RotateCcw,
+    Boxes,
+    History,
 } from 'lucide-react';
-import { copilotStatusLabel, type CopilotStatus, type RuntimeCapabilityState } from '../lib/api';
+import {
+    copilotStatusLabel,
+    type CopilotStatus,
+    type LoadedModelSummary,
+    type RuntimeCapabilityState,
+} from '../lib/api';
 
 interface HeaderProps {
     activeView?: 'workflow' | '3d-mandala' | 'chat';
@@ -20,8 +27,10 @@ interface HeaderProps {
     onToggleTelemetry?: () => void;
     onResetNodes?: () => void;
     onAddModel?: () => void;
+    onOpenTaskHistory?: () => void;
     runtimeCapability?: RuntimeCapabilityState | null;
     copilotStatus?: CopilotStatus | null;
+    loadedModel?: LoadedModelSummary | null;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -35,8 +44,10 @@ export const Header: React.FC<HeaderProps> = ({
     onToggleTelemetry,
     onResetNodes,
     onAddModel,
+    onOpenTaskHistory,
     runtimeCapability,
     copilotStatus,
+    loadedModel,
 }) => {
     const backend = runtimeCapability?.backend ?? 'cpu';
     const statusLabel =
@@ -94,6 +105,28 @@ export const Header: React.FC<HeaderProps> = ({
               {copilotLabel}
             </span>
           </div>
+
+          {/* The resident model, from /api/v1/health — not the Copilot runtime. */}
+          <div
+            className={`hidden xl:flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-mono ${
+              loadedModel
+                ? 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300'
+                : 'border-zinc-800 bg-zinc-900/80 text-zinc-500'
+            }`}
+            title={
+              loadedModel
+                ? `${loadedModel.adapter ?? loadedModel.engine ?? 'runtime'} · ${loadedModel.device ?? 'device unknown'}${
+                    loadedModel.vram_used_gb ? ` · ${loadedModel.vram_used_gb} GB VRAM` : ''
+                  }`
+                : 'No model is resident; load one from the Model Chat view'
+            }
+          >
+            <Boxes className="h-3 w-3" />
+            <span className="text-zinc-400">Model:</span>
+            <span className="max-w-[12rem] truncate font-semibold">
+              {loadedModel?.display_name ?? 'none loaded'}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -146,6 +179,17 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right: Actions & Panel Toggles */}
       <div className="flex items-center gap-2">
+        {onOpenTaskHistory && (
+          <button
+            onClick={onOpenTaskHistory}
+            title="What this studio recorded: model loads, chats and kernel runs"
+            className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 transition"
+          >
+            <History className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">History</span>
+          </button>
+        )}
+
         {onAddModel && (
           <button
             onClick={onAddModel}

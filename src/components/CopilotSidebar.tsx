@@ -17,6 +17,7 @@ import ReactMarkdown from 'react-markdown';
 import {
   copilotStatusLabel,
   DEFAULT_BACKEND,
+  fetchCopilotHistory,
   streamCopilotDiagnosis,
   type CopilotStatus,
   type RuntimeCapabilityState,
@@ -99,6 +100,11 @@ const CAPABILITIES = `I can assist you with:
 - **LDS Bank Conflicts**: avoiding 32-bank collisions in Local Data Share
 - **PyTorch Buffer Integration**: interfacing zero-copy device tensors`;
 
+/** SQLite stores `YYYY-MM-DD HH:MM:SS` in UTC; show the clock part only. */
+function historyTimestamp(createdAt: string | null): string {
+  return createdAt ? `${createdAt.slice(11, 16)} UTC` : '';
+}
+
 /** The greeting states which runtime will actually answer. */
 function greetingFor(status: CopilotStatus | null | undefined): string {
   if (!status) {
@@ -157,17 +163,47 @@ I can assist you with:
   useEffect(() => {
     if (!copilotStatus) return;
     setMessages((prev) =>
-      prev.length === 1 && prev[0].id === 'msg-init'
-        ? [
-            {
-              ...prev[0],
+      prev.map((message) =>
+        message.id === 'msg-init'
+          ? {
+              ...message,
               content: greetingFor(copilotStatus),
               model: copilotStatusLabel(copilotStatus),
-            },
-          ]
-        : prev
+            }
+          : message
+      )
     );
   }, [copilotStatus]);
+
+  // Replay the account's persisted turns once, after the greeting.
+  const historyLoaded = useRef(false);
+  useEffect(() => {
+    if (historyLoaded.current) return;
+    historyLoaded.current = true;
+    let active = true;
+    fetchCopilotHistory()
+      .then((turns) => {
+        if (!active || turns.length === 0) return;
+        setMessages((prev) => [
+          ...prev.filter((message) => message.id === 'msg-init'),
+          ...turns.map((turn) => ({
+            id: `hist-${turn.id}`,
+            role: turn.role,
+            content:
+              turn.role === 'assistant'
+                ? formatDiagnosis({ diagnosis: turn.diagnosis, source: turn.source })
+                : turn.content,
+            timestamp: historyTimestamp(turn.created_at),
+          })),
+        ]);
+      })
+      .catch(() => {
+        // History is convenience; a failure must not disturb the chat.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (externalPrompt) {

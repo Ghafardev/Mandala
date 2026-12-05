@@ -327,7 +327,9 @@ export const AddModelModal: React.FC<AddModelModalProps> = ({
                 <>
                   <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-700 bg-zinc-900/50 px-4 py-8 text-xs text-zinc-400 hover:border-emerald-500/50 hover:text-zinc-200">
                     <FileUp className="h-4 w-4" />
-                    {uploadFile ? uploadFile.name : 'Choose a .gguf file (max 20 GB)'}
+                    {uploadFile
+                      ? uploadFile.name
+                      : 'Choose a .gguf file (limit set by MANDALA_MAX_MODEL_UPLOAD_GB, 20 GB by default)'}
                     <input
                       type="file"
                       accept=".gguf"

@@ -30,10 +30,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { canAttemptKernelExecution, fetchWithBackendFallback, type RuntimeCapabilityState } from '../lib/api';
+import type { KernelRunRef } from '../lib/chat';
 
 export interface NodeCanvasProps {
   onLogMessage?: (log: string) => void;
   onExecutionComplete?: (result: any) => void;
+  onAskAboutRun?: (run: KernelRunRef) => void;
   isCompiling: boolean;
   setIsCompiling: (val: boolean) => void;
   runtimeCapability?: RuntimeCapabilityState | null;
@@ -240,7 +242,14 @@ const TritonKernelNode = ({ data }: { data: any }) => {
 // Custom Node 3: Output Evaluation (Shows status & triggers "Run Kernel")
 // ----------------------------------------------------
 const OutputEvaluationNode = ({ data }: { data: any }) => {
-  const { onRunKernel, isCompiling, result, disabled, disabledReason } = data;
+  const { onRunKernel, onAskAboutRun, isCompiling, result, disabled, disabledReason } = data;
+  const verified = result?.verified === true;
+  const latencyMs =
+    typeof result?.elapsed_us === 'number' ? (result.elapsed_us / 1000).toFixed(3) : null;
+  const maxError =
+    typeof result?.max_absolute_error === 'number'
+      ? result.max_absolute_error.toExponential(2)
+      : null;
 
   return (
     <div className="w-88 rounded-xl border border-zinc-700/80 bg-zinc-900/95 text-zinc-100 shadow-2xl backdrop-blur-md transition-all hover:border-emerald-500/60">
@@ -278,9 +287,21 @@ const OutputEvaluationNode = ({ data }: { data: any }) => {
               Compiling HSA...
             </span>
           ) : result ? (
-            <span className="flex items-center gap-1.5 font-mono text-xs font-semibold text-emerald-400">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              MATCH VERIFIED
+            <span
+              className={`flex items-center gap-1.5 font-mono text-xs font-semibold ${
+                verified ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            >
+              {verified ? (
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+              )}
+              {result.status !== 'completed'
+                ? 'RUN FAILED'
+                : verified
+                  ? 'MATCH VERIFIED'
+                  : 'TOLERANCE DRIFT'}
             </span>
           ) : (
             <span className="font-mono text-xs text-zinc-400">Idle / Ready</span>
@@ -312,36 +333,45 @@ const OutputEvaluationNode = ({ data }: { data: any }) => {
           )}
         </button>
 
-        {/* Evaluation Metrics (if available) */}
-        {result?.metrics && (
+        {/* Only what the runtime measured for this run. */}
+        {result && (
           <div className="space-y-2 rounded-lg border border-zinc-800/80 bg-zinc-950/80 p-3 font-mono text-[11px]">
             <div className="flex justify-between text-zinc-400">
               <span>Kernel Latency:</span>
               <span className="text-emerald-300 font-bold">
-                {result.metrics.latency_us} μs
+                {latencyMs ? `${latencyMs} ms` : '—'}
               </span>
             </div>
             <div className="flex justify-between text-zinc-400">
-              <span>Achieved TFLOPS:</span>
+              <span>Execution Mode:</span>
               <span className="text-cyan-300 font-bold">
-                {result.metrics.achieved_tflops} ({result.metrics.tflops_efficiency_percent}%)
+                {(result.capability?.backend ?? 'unknown').toUpperCase()}
               </span>
             </div>
-            <div className="flex justify-between text-zinc-400">
-              <span>HBM3 Bandwidth:</span>
-              <span className="text-violet-300 font-semibold">
-                {result.metrics.achieved_bandwidth_gbs} GB/s
+            <div className="flex justify-between text-zinc-400 pt-1 border-t border-zinc-800">
+              <span>Reference Max Error:</span>
+              <span className={verified ? 'text-emerald-400' : 'text-amber-400'}>
+                {maxError ?? '—'}
               </span>
             </div>
-            {result.verification && (
-              <div className="flex justify-between text-zinc-400 pt-1 border-t border-zinc-800">
-                <span>Ref Max Error:</span>
-                <span className="text-emerald-400">
-                  {result.verification.max_absolute_error?.toExponential(2) || '0.00e+0'}
-                </span>
-              </div>
-            )}
           </div>
+        )}
+
+        {result?.run_id && (
+          <button
+            onClick={() =>
+              onAskAboutRun?.({
+                runId: result.run_id,
+                label: `${result.kernel_type ?? 'kernel'} · ${
+                  latencyMs ? `${latencyMs} ms` : 'latency n/a'
+                } · ${verified ? 'verified' : 'tolerance drift'}`,
+              })
+            }
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-950/30 px-4 py-2 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-900/40"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Ask the loaded model about this run
+          </button>
         )}
       </div>
     </div>
@@ -351,6 +381,7 @@ const OutputEvaluationNode = ({ data }: { data: any }) => {
 export const NodeCanvas: React.FC<NodeCanvasProps> = ({
   onLogMessage,
   onExecutionComplete,
+  onAskAboutRun,
   isCompiling,
   setIsCompiling,
   runtimeCapability,
@@ -399,6 +430,7 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
     try {
       const response = await fetchWithBackendFallback('/api/v1/triton/compile-and-run', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kernel_type: 'vector_add',
@@ -427,12 +459,12 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
       }
 
       if (onLogMessage) {
-        onLogMessage(`[COMPILER] Kernel compilation successful: ${data.kernel_name || 'vector_add'}`);
+        onLogMessage(`[COMPILER] Kernel run ${data.status}: ${data.kernel_type || 'vector_add'}`);
         onLogMessage(
-          `[METRICS] Latency: ${data.metrics?.latency_us ?? 'n/a'} μs | TFLOPS: ${data.metrics?.achieved_tflops ?? 'n/a'}`
+          `[METRICS] Latency: ${data.elapsed_us ?? 'n/a'} μs | verified: ${data.verified} | max abs error: ${data.max_absolute_error ?? 'n/a'}`
         );
-        if (data.compiler_log && Array.isArray(data.compiler_log)) {
-          data.compiler_log.forEach((line: string) => onLogMessage(`  › ${line}`));
+        if (data.run_id) {
+          onLogMessage(`[HISTORY] Recorded run ${String(data.run_id).slice(0, 8)}.`);
         }
       }
     } catch (err: any) {
@@ -578,6 +610,7 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
             ...n,
             data: {
               onRunKernel: handleRunKernel,
+              onAskAboutRun,
               isCompiling,
               result: executionResult,
               disabled: executionDisabled,
@@ -597,6 +630,7 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
     dtype,
     numWarps,
     handleRunKernel,
+    onAskAboutRun,
     isCompiling,
     executionResult,
     executionDisabled,

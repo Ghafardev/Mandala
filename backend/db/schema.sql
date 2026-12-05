@@ -3,9 +3,22 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
+    -- Bumped on every password change; tokens carrying an older ver are refused.
+    token_version INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     last_login DATETIME
 );
+
+-- Copilot turns, per account, so the sidebar survives a reload.
+CREATE TABLE IF NOT EXISTS copilot_messages (
+    id             TEXT PRIMARY KEY,
+    user_id        TEXT NOT NULL,
+    role           TEXT NOT NULL CHECK (role IN ('user','assistant')),
+    content        TEXT NOT NULL,
+    diagnosis_json TEXT,
+    created_at     DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_copilot_messages_user ON copilot_messages(user_id, created_at);
 
 -- 2. SYSTEM CONFIGURATION & TOOLCHAIN TABLE
 CREATE TABLE IF NOT EXISTS system_config (
@@ -19,7 +32,8 @@ CREATE TABLE IF NOT EXISTS system_config (
 -- 3. TASK HISTORY & TELEMETRI KERNEL TABLE
 CREATE TABLE IF NOT EXISTS task_history (
     id TEXT PRIMARY KEY,              -- UUID v4
-    task_type TEXT NOT NULL,          -- 'CUDA_TO_TRITON', 'KERNEL_EXECUTION', 'BENCHMARK'
+    user_id TEXT,                     -- owning account username; NULL for system events
+    task_type TEXT NOT NULL,          -- 'CUDA_TO_TRITON', 'KERNEL_EXECUTION', 'BENCHMARK', 'MODEL_LOAD', 'MODEL_UNLOAD', 'CHAT_REPLY'
     input_source TEXT,                -- CUDA source snipet or argumen input
     output_artifact TEXT,             -- Triton code transplation result or error message
     execution_mode TEXT NOT NULL,     -- 'ROCm', 'CUDA', 'CPU-Fallback' (Truthful Model)
@@ -55,13 +69,19 @@ CREATE TABLE IF NOT EXISTS models (
 );
 
 CREATE TABLE IF NOT EXISTS chat_sessions (
-    id            TEXT PRIMARY KEY,
-    model_id      TEXT REFERENCES models(id) ON DELETE SET NULL,
-    title         TEXT,
-    system_prompt TEXT,
-    created_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+    id             TEXT PRIMARY KEY,
+    user_id        TEXT,                             -- owning account username
+    model_id       TEXT REFERENCES models(id) ON DELETE SET NULL,
+    title          TEXT,
+    system_prompt  TEXT,
+    max_new_tokens INTEGER,                          -- NULL means the runtime default
+    temperature    REAL,
+    top_p          REAL,
+    created_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at     DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+-- The (user_id, updated_at) index is created by backend/database.py:_migrate,
+-- after any older table has been given its user_id column.
 
 CREATE TABLE IF NOT EXISTS chat_messages (
     id          TEXT PRIMARY KEY,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 from pathlib import Path
 
@@ -319,6 +320,68 @@ def test_unknown_engine_is_unavailable(workspace) -> None:
     stored = model_registry.get_model(db_path, record.id)
     assert stored is not None
     assert stored.state == "registered"
+
+
+def test_a_load_that_exceeds_its_deadline_is_reported_and_released(
+    workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models, db_path = workspace
+    record = _register(models, db_path, "tiny-llm")
+    started = threading.Event()
+    release = threading.Event()
+
+    class HangingEngine(FakeEngine):
+        def load(self, target: LoadTarget) -> LoadedModel:
+            started.set()
+            release.wait(timeout=5)
+            return super().load(target)
+
+    engine = HangingEngine()
+    manager = _manager(engine)
+    monkeypatch.setattr(
+        "backend.inference.registry.config.model_load_timeout_seconds",
+        lambda: 0.05,
+    )
+
+    with pytest.raises(RuntimeLoadError, match="did not finish"):
+        manager.load(db_path, record.id)
+
+    assert started.is_set()
+    assert manager.is_resident(record.id) is False
+    stored = model_registry.get_model(db_path, record.id)
+    assert stored is not None
+    assert stored.state == "error"
+    assert "did not finish" in (stored.last_error or "")
+
+    # The load cannot be interrupted, so the handle it produces is discarded
+    # instead of holding VRAM the registry never recorded.
+    release.set()
+    deadline = threading.Event()
+    for _ in range(100):
+        if engine.unloaded:
+            break
+        deadline.wait(0.02)
+    assert engine.unloaded == 1
+    assert manager.is_resident(record.id) is False
+
+
+def test_load_and_unload_are_written_to_task_history(workspace) -> None:
+    models, db_path = workspace
+    record = _register(models, db_path, "tiny-llm")
+    manager = _manager(FakeEngine())
+
+    manager.load(db_path, record.id)
+    manager.unload(db_path, record.id)
+
+    with sqlite3.connect(db_path) as connection:
+        rows = connection.execute(
+            "SELECT task_type, status, execution_mode FROM task_history "
+            "WHERE task_type IN ('MODEL_LOAD', 'MODEL_UNLOAD') ORDER BY created_at"
+        ).fetchall()
+
+    assert [row[0] for row in rows] == ["MODEL_LOAD", "MODEL_UNLOAD"]
+    assert {row[1] for row in rows} == {"SUCCESS"}
+    assert {row[2] for row in rows} == {"CUDA"}
 
 
 def test_reset_transient_states_returns_models_to_registered(workspace) -> None:

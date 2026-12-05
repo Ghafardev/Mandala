@@ -17,6 +17,7 @@ The database lives at ``backend/db/mandala.db`` by default (schema:
 
 from __future__ import annotations
 
+import sqlite3
 import types
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -126,6 +127,32 @@ def decode_access_token(token: str) -> dict[str, Any]:
     return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
 
 
+def reject_default_secret_in_secure_mode() -> None:
+    """Refuse to serve HTTPS sessions signed with the shipped fallback key.
+
+    A local ``http://localhost`` install may keep the default; a deployment that
+    marks its cookie ``Secure`` must not, because anyone with this repository
+    could mint a valid session cookie.
+    """
+    if config.cookie_secure() and config.secret_key() == config.DEFAULT_SECRET_KEY:
+        raise RuntimeError(
+            "MANDALA_COOKIE_SECURE is set but MANDALA_SECRET_KEY is still the "
+            "shipped default. Set a private signing key before serving over HTTPS."
+        )
+
+
+def _token_version(username: str) -> int | None:
+    """The account's current token version, or ``None`` when it does not exist."""
+    try:
+        with sqlite3.connect(DB_PATH) as connection:
+            row = connection.execute(
+                "SELECT token_version FROM users WHERE username = ?", (username,)
+            ).fetchone()
+    except sqlite3.Error:  # pragma: no cover - an unreadable database denies access
+        return None
+    return int(row[0]) if row is not None else None
+
+
 # ---------------------------------------------------------------------------
 # FastAPI dependencies
 # ---------------------------------------------------------------------------
@@ -160,6 +187,16 @@ async def get_current_user(request: Request) -> str:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid session token.",
+        )
+
+    # A password change bumps the account's version, which signs out every
+    # token minted before it — including one the browser still holds.
+    version = payload.get("ver", 0)
+    current = _token_version(username)
+    if current is None or not isinstance(version, int) or version != current:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session ended. Please login again.",
         )
     return username
 

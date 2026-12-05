@@ -18,6 +18,10 @@ ENV_NAMES = (
     "MANDALA_DB_PATH",
     "MANDALA_MODELS_DIR",
     "MANDALA_MAX_MODEL_UPLOAD_GB",
+    "MANDALA_COPILOT_DAILY_LIMIT",
+    "MANDALA_COPILOT_ALLOWED_MODELS",
+    "MANDALA_LOGIN_MAX_ATTEMPTS",
+    "MANDALA_LOGIN_LOCKOUT_SECONDS",
 )
 
 # Documented in .env.example but consumed by the Node UI proxy (server.ts), not by Python.
@@ -43,6 +47,25 @@ def test_defaults_when_nothing_is_configured(monkeypatch: pytest.MonkeyPatch) ->
     assert config.db_path() == str(config.PROJECT_ROOT / "backend" / "db" / "mandala.db")
     assert config.models_dir() == (config.PROJECT_ROOT / "models").resolve()
     assert config.max_model_upload_bytes() == 20 * 1024**3
+    assert config.copilot_daily_limit() == 100
+    assert config.copilot_allowed_models() == ()
+    assert config.login_max_attempts() == 5
+    assert config.login_lockout_seconds() == 300
+
+
+def test_guardrail_settings_are_parsed_and_clamped(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Given: an allowlist with noise, a throttling limit and a zero Copilot quota.
+    monkeypatch.setenv("MANDALA_COPILOT_ALLOWED_MODELS", " qwen3.5:b , , llama3:8b ")
+    monkeypatch.setenv("MANDALA_COPILOT_DAILY_LIMIT", "0")
+    monkeypatch.setenv("MANDALA_LOGIN_MAX_ATTEMPTS", "not-a-number")
+    monkeypatch.setenv("MANDALA_LOGIN_LOCKOUT_SECONDS", "-5")
+
+    # Then: entries are trimmed, 0 keeps "unlimited", bad numbers fall back, and a
+    # non-positive lockout cannot make the throttle meaningless.
+    assert config.copilot_allowed_models() == ("qwen3.5:b", "llama3:8b")
+    assert config.copilot_daily_limit() == 0
+    assert config.login_max_attempts() == 5
+    assert config.login_lockout_seconds() == 1
 
 
 def test_environment_overrides_and_normalization(monkeypatch: pytest.MonkeyPatch) -> None:

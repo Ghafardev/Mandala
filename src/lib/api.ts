@@ -28,6 +28,28 @@ export interface RuntimeCapabilityState {
   ready_for_execution?: boolean;
 }
 
+export interface LoadedModelSummary {
+  model_id: string;
+  display_name: string;
+  engine?: string;
+  adapter?: string;
+  device?: string;
+  vram_used_gb?: number | null;
+  loaded_at?: string;
+}
+
+/** The resident model `/api/v1/health` reports, or null when nothing is loaded. */
+export async function fetchLoadedModel(): Promise<LoadedModelSummary | null> {
+  try {
+    const response = await fetchWithBackendFallback('/api/v1/health');
+    if (!response.ok) return null;
+    const payload = await response.json();
+    return payload.loaded_model ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchRuntimeCapability(): Promise<RuntimeCapabilityState | null> {
   try {
     const response = await fetchWithBackendFallback('/api/v1/health');
@@ -68,6 +90,37 @@ export async function fetchCopilotStatus(): Promise<CopilotStatus | null> {
   }
 }
 
+export interface CopilotTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  diagnosis: Record<string, unknown> | null;
+  source: string | null;
+  created_at: string | null;
+}
+
+/** This account's persisted Copilot turns, oldest first. */
+export async function fetchCopilotHistory(limit = 20): Promise<CopilotTurn[]> {
+  const response = await fetchWithBackendFallback(
+    `/api/v1/copilot/history?limit=${limit}`,
+    { credentials: 'include' }
+  );
+  if (!response.ok) return [];
+  const payload = await response.json();
+  return Array.isArray(payload?.messages) ? payload.messages : [];
+}
+
+/** The backend explains refusals (quota, allowlist) in `detail`; surface it. */
+async function readResponseDetail(response: Response): Promise<string> {
+  try {
+    const payload = await response.json();
+    if (typeof payload?.detail === 'string') return payload.detail;
+  } catch {
+    // Fall through to the status text.
+  }
+  return `Copilot request failed (HTTP ${response.status})`;
+}
+
 export interface CopilotStreamMeta {
   model?: string;
   endpoint?: string;
@@ -105,7 +158,7 @@ export async function streamCopilotDiagnosis(
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new Error(`Copilot request failed (HTTP ${response.status})`);
+    throw new Error(await readResponseDetail(response));
   }
   if (!response.body) {
     throw new Error('The Copilot backend returned no stream.');
@@ -153,12 +206,22 @@ export async function fetchWithBackendFallback(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2000);
 
+  // The 2s timer controls the hop to the configured backend; a caller's own
+  // signal (Stop, unmount) must still be able to abort the request.
+  const external = options.signal;
+  const forwardAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', forwardAbort, { once: true });
+  }
+
   try {
     return await fetch(targetUrl, { ...options, signal: controller.signal });
   } catch {
     // local backend unavailable; fall through to relative fetch for local dev
   } finally {
     clearTimeout(timer);
+    external?.removeEventListener?.('abort', forwardAbort);
   }
 
   return fetch(endpoint, options);

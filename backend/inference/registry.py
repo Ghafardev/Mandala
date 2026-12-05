@@ -14,12 +14,13 @@ against its own handles.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Mapping
 from typing import Literal
 
 from pydantic import BaseModel
 
-from backend import model_registry
+from backend import config, model_registry, task_history
 from backend.model_registry import ModelRecord
 
 from .base import (
@@ -100,6 +101,22 @@ def _record_info(record: ModelRecord) -> ModelRuntimeInfo:
         state=record.state,
         engine=record.engine,
         last_error=record.last_error,
+    )
+
+
+def _record_load_failure(
+    db_path: str, record: ModelRecord, message: str, started: float
+) -> None:
+    """One FAILED MODEL_LOAD row; history never raises into the load path."""
+    task_history.record_task(
+        db_path,
+        task_history.MODEL_LOAD,
+        status="FAILED",
+        input_source=f"{record.source_kind}:{record.source_ref}",
+        output_artifact=message,
+        execution_mode=task_history.execution_mode_for(None),
+        execution_time_ms=round((time.perf_counter() - started) * 1000, 2),
+        telemetry={"model_id": record.id, "engine": record.engine},
     )
 
 
@@ -194,18 +211,21 @@ class ModelRuntimeManager:
                 raise RuntimeAdmissionError(decision.reason or "Load was refused.")
 
             model_registry.set_model_state(db_path, model_id, "loading")
+            started = time.perf_counter()
             try:
-                handle = adapter.load(target_from_record(record))
-            except RuntimeLoadError as error:
-                model_registry.set_model_state(
-                    db_path, model_id, "error", last_error=str(error)
-                )
-                raise
+                handle = self._load_adapter(adapter, record, db_path)
             except Exception as error:
-                message = f"Load failed: {error}"
+                message = (
+                    str(error)
+                    if isinstance(error, RuntimeLoadError)
+                    else f"Load failed: {error}"
+                )
                 model_registry.set_model_state(
                     db_path, model_id, "error", last_error=message
                 )
+                _record_load_failure(db_path, record, message, started)
+                if isinstance(error, RuntimeLoadError):
+                    raise
                 raise RuntimeLoadError(message) from error
 
             try:
@@ -233,9 +253,89 @@ class ModelRuntimeManager:
 
             self._loaded[model_id] = handle
             self._refresh_summary()
+            task_history.record_task(
+                db_path,
+                task_history.MODEL_LOAD,
+                input_source=f"{record.source_kind}:{record.source_ref}",
+                output_artifact=handle.target.display_name,
+                execution_mode=task_history.execution_mode_for(handle.device),
+                execution_time_ms=round((time.perf_counter() - started) * 1000, 2),
+                telemetry={
+                    "model_id": model_id,
+                    "engine": record.engine,
+                    "adapter": handle.adapter,
+                    "device": handle.device,
+                    "vram_gb": (
+                        round(handle.vram_bytes / 1e9, 3) if handle.vram_bytes else None
+                    ),
+                },
+            )
             return _info(handle)
         finally:
             self._lock.release()
+
+    def _load_adapter(
+        self, adapter: ModelRuntime, record: ModelRecord, db_path: str
+    ) -> LoadedModel:
+        """Run ``adapter.load`` with a deadline, discarding a late arrival.
+
+        A hung load used to hold the lifecycle lock and the only resident slot
+        forever. It cannot be interrupted from Python, so the deadline reports
+        the failure, marks the row ``error`` and releases the slot; if the load
+        does finish later, its handle is unloaded instead of leaking VRAM that
+        the registry never recorded.
+        """
+        timeout = config.model_load_timeout_seconds()
+        outcome: dict[str, object] = {}
+
+        def attempt() -> None:
+            try:
+                outcome["handle"] = adapter.load(target_from_record(record))
+            except BaseException as error:  # reported to the waiter below
+                outcome["error"] = error
+
+        worker = threading.Thread(
+            target=attempt, name="mandala-model-load", daemon=True
+        )
+        worker.start()
+        worker.join(timeout=timeout)
+
+        if worker.is_alive():
+            message = (
+                f"Loading {record.display_name} did not finish within "
+                f"{timeout:.0f}s; it was abandoned and the model marked error."
+            )
+            model_registry.set_model_state(
+                db_path, record.id, "error", last_error=message
+            )
+
+            def discard() -> None:
+                worker.join()
+                late = outcome.get("handle")
+                if late is None:
+                    return
+                try:
+                    adapter.unload(late)  # type: ignore[arg-type]
+                except Exception:  # pragma: no cover - best-effort cleanup
+                    pass
+
+            threading.Thread(
+                target=discard, name="mandala-model-load-discard", daemon=True
+            ).start()
+            raise RuntimeLoadError(message)
+
+        error = outcome.get("error")
+        if isinstance(error, RuntimeLoadError):
+            raise error
+        if isinstance(error, BaseException):
+            raise RuntimeLoadError(f"Load failed: {error}") from error
+
+        handle = outcome.get("handle")
+        if not isinstance(handle, LoadedModel):  # pragma: no cover - adapters obey the contract
+            raise RuntimeLoadError(
+                f"{record.display_name} loaded without a usable handle."
+            )
+        return handle
 
     def unload(self, db_path: str, model_id: str) -> ModelRuntimeInfo:
         """Release the resident handle and return the model to ``registered``."""
@@ -270,6 +370,14 @@ class ModelRuntimeManager:
 
             del self._loaded[model_id]
             self._refresh_summary()
+            task_history.record_task(
+                db_path,
+                task_history.MODEL_UNLOAD,
+                input_source=handle.target.source_ref,
+                output_artifact=handle.target.display_name,
+                execution_mode=task_history.execution_mode_for(handle.device),
+                telemetry={"model_id": model_id, "engine": handle.target.engine},
+            )
             return _record_info(
                 model_registry.set_model_state(db_path, model_id, "registered")
             )

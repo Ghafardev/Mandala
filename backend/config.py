@@ -25,6 +25,14 @@ MIN_PROCESS_INTERVAL_SECONDS = 1.0
 DEFAULT_DB_PATH = PROJECT_ROOT / "backend" / "db" / "mandala.db"
 DEFAULT_MODELS_DIR = PROJECT_ROOT / "models"
 DEFAULT_MAX_MODEL_UPLOAD_GB = 20.0
+# A load that has not finished by then is reported as a failure instead of
+# holding the lifecycle lock and the only resident slot forever.
+DEFAULT_MODEL_LOAD_TIMEOUT_SECONDS = 900.0
+MIN_MODEL_LOAD_TIMEOUT_SECONDS = 1.0
+
+DEFAULT_LOGIN_MAX_ATTEMPTS = 5
+DEFAULT_LOGIN_LOCKOUT_SECONDS = 300
+DEFAULT_COPILOT_DAILY_LIMIT = 100
 
 # Keeps existing session cookies valid across restarts. Production must override it.
 DEFAULT_SECRET_KEY = "mandala-local-fallback-secret-key-32bytes-change-me"
@@ -35,6 +43,14 @@ _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 def _raw(name: str, default: str) -> str:
     """Read a variable, treating an empty value as unset."""
     return os.getenv(name, "").strip() or default
+
+
+def _int(name: str, default: int) -> int:
+    """Read an integer variable, falling back on anything unparseable."""
+    try:
+        return int(_raw(name, str(default)))
+    except ValueError:
+        return default
 
 
 def load_env_file(path: Path | str | None = None) -> Path | None:
@@ -90,6 +106,27 @@ def process_attribution_interval_seconds() -> float:
     return max(MIN_PROCESS_INTERVAL_SECONDS, interval)
 
 
+def login_max_attempts() -> int:
+    """Failed logins allowed from one client before a temporary lockout."""
+    return max(1, _int("MANDALA_LOGIN_MAX_ATTEMPTS", DEFAULT_LOGIN_MAX_ATTEMPTS))
+
+
+def login_lockout_seconds() -> int:
+    """How long a locked-out client must wait, in seconds."""
+    return max(1, _int("MANDALA_LOGIN_LOCKOUT_SECONDS", DEFAULT_LOGIN_LOCKOUT_SECONDS))
+
+
+def copilot_daily_limit() -> int:
+    """Copilot replies per account per day; 0 means no limit."""
+    return max(0, _int("MANDALA_COPILOT_DAILY_LIMIT", DEFAULT_COPILOT_DAILY_LIMIT))
+
+
+def copilot_allowed_models() -> tuple[str, ...]:
+    """Optional comma-separated allowlist; empty means the configured model only."""
+    raw = _raw("MANDALA_COPILOT_ALLOWED_MODELS", "")
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
 def cookie_secure() -> bool:
     """Whether the session cookie carries the ``Secure`` flag (HTTPS deployments).
 
@@ -112,6 +149,18 @@ def db_path() -> str:
 def models_dir() -> Path:
     """Only directory the model registry may read or write model files in."""
     return Path(_raw("MANDALA_MODELS_DIR", str(DEFAULT_MODELS_DIR))).expanduser().resolve()
+
+
+def model_load_timeout_seconds() -> float:
+    """Seconds an adapter load may take before it is reported as failed."""
+    raw = _raw(
+        "MANDALA_MODEL_LOAD_TIMEOUT_S", str(DEFAULT_MODEL_LOAD_TIMEOUT_SECONDS)
+    )
+    try:
+        timeout = float(raw)
+    except ValueError:
+        return DEFAULT_MODEL_LOAD_TIMEOUT_SECONDS
+    return max(MIN_MODEL_LOAD_TIMEOUT_SECONDS, timeout)
 
 
 def max_model_upload_bytes() -> int:

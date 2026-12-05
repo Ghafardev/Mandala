@@ -692,9 +692,17 @@ const containerRef = useRef<HTMLDivElement>(null);
             ☸️
           </div>
           <div>
-            <h2 className="text-xs font-bold tracking-wider text-amber-300 uppercase">
-              3D MANDALA GRAPH
-            </h2>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-xs font-bold tracking-wider text-amber-300 uppercase">
+                3D MANDALA GRAPH
+              </h2>
+              <span
+                className="rounded border border-amber-500/40 bg-amber-950/40 px-1 py-0.5 text-[9px] font-mono uppercase tracking-wider text-amber-300"
+                title="Ring placement is a schematic of this kernel graph, not a measured GPU topology or perf trace."
+              >
+                illustrative
+              </span>
+            </div>
             <p className="text-[10px] font-mono text-zinc-400">
               AMD CDNA 3 Radial Graph Architecture
             </p>

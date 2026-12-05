@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from importlib.util import find_spec
 from pathlib import Path
 
 from .base import (
+    DEFAULT_CONTEXT_LENGTH,
+    ChatTurn,
     GenerationRequest,
     LoadedModel,
     LoadTarget,
@@ -173,6 +175,49 @@ class TransformersEngine(ModelRuntime):
             raise RuntimeGenerationError(
                 f"transformers generation failed: {failure[0]}"
             ) from failure[0]
+
+    def context_length(self, loaded: LoadedModel) -> int:
+        """The registered window, else the model config's positional limit."""
+        if loaded.target.context_length:
+            return loaded.target.context_length
+        handle = loaded.handle
+        if isinstance(handle, tuple) and len(handle) == 2:
+            config = getattr(handle[0], "config", None)
+            for attribute in (
+                "max_position_embeddings",
+                "n_positions",
+                "max_sequence_length",
+            ):
+                value = getattr(config, attribute, None)
+                if isinstance(value, int) and 0 < value < 10_000_000:
+                    return value
+        return DEFAULT_CONTEXT_LENGTH
+
+    def render_chat(
+        self, loaded: LoadedModel, messages: Sequence[ChatTurn]
+    ) -> str:
+        """Apply the tokenizer's chat template, the way the model was trained.
+
+        A tokenizer without a template raises; falling back to the plain
+        transcript keeps such a checkpoint usable instead of failing the turn.
+        """
+        handle = loaded.handle
+        if isinstance(handle, tuple) and len(handle) == 2:
+            tokenizer = handle[1]
+            try:
+                return tokenizer.apply_chat_template(
+                    [
+                        {"role": turn.role, "content": turn.content}
+                        for turn in messages
+                    ],
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+            except Exception:
+                # No template, or a template this transformers version cannot
+                # render; the base transcript is the honest fallback.
+                pass
+        return super().render_chat(loaded, messages)
 
     def count_tokens(self, loaded: LoadedModel, text: str) -> int | None:
         handle = loaded.handle

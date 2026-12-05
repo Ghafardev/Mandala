@@ -8,7 +8,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.copilot_agent import KernelOptimizationResult
+from backend.copilot_quota import reset as reset_quota
+from backend.database import initialize_database
 from backend.routers import copilot as copilot_routes
+from backend.security import get_current_user
 
 FINAL = KernelOptimizationResult(
     summary="Tuned for MI300X Wave64",
@@ -78,9 +81,16 @@ def _events(lines) -> list[tuple[str, dict]]:
 
 
 @pytest.fixture()
-def api(monkeypatch: pytest.MonkeyPatch):
+def api(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    db_path = tmp_path / "copilot.db"
+    initialize_database(str(db_path))
+    monkeypatch.setattr(copilot_routes, "DB_PATH", str(db_path))
+    reset_quota()
+
     app = FastAPI()
     app.include_router(copilot_routes.router)
+    # These tests exercise the agent contract, not the session machinery.
+    app.dependency_overrides[get_current_user] = lambda: "admin"
 
     def use(agent):
         monkeypatch.setattr(copilot_routes, "copilot_agent", agent)

@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, ClassVar
+
+# Used when the registry and the handle both leave the window unknown.
+DEFAULT_CONTEXT_LENGTH = 4096
+# Room kept for the tokens the template appends after the prompt (BOS, generation
+# prefix) so a prompt that measures exactly at the budget still fits.
+PROMPT_HEADROOM_TOKENS = 32
+MIN_PROMPT_BUDGET = 128
+# Rough fallback only: engines without a tokenizer cannot measure tokens.
+CHARS_PER_TOKEN = 4
 
 
 class RuntimeLoadError(RuntimeError):
@@ -53,6 +62,24 @@ class GenerationRequest:
     max_new_tokens: int = 256
     temperature: float = 0.7
     top_p: float = 0.9
+
+
+@dataclass(frozen=True, slots=True)
+class ChatTurn:
+    """One chat message, before an engine's template turns it into text."""
+
+    role: str
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class PromptBuild:
+    """A prompt that fits the model's window, plus what it cost to make it fit."""
+
+    text: str
+    dropped_messages: int = 0
+    truncated_chars: int = 0
+    prompt_tokens: int | None = None
 
 
 @dataclass(slots=True)
@@ -106,6 +133,83 @@ class ModelRuntime:
     def count_tokens(self, loaded: LoadedModel, text: str) -> int | None:
         """Token count for *text* with this engine's tokenizer, when it has one."""
         return None
+
+    def context_length(self, loaded: LoadedModel) -> int:
+        """The conversation window this handle was loaded with."""
+        return loaded.target.context_length or DEFAULT_CONTEXT_LENGTH
+
+    def render_chat(
+        self, loaded: LoadedModel, messages: Sequence[ChatTurn]
+    ) -> str:
+        """Turn chat messages into the text this engine expects.
+
+        The base class has no tokenizer and therefore no template, so it writes a
+        plain role-labelled transcript. Engines override this to apply their own
+        chat template; a model prompted with this fallback is out of distribution.
+        """
+        return "\n\n".join(f"{turn.role}: {turn.content}" for turn in messages)
+
+    def build_chat_prompt(
+        self,
+        loaded: LoadedModel,
+        messages: Sequence[ChatTurn],
+        *,
+        max_new_tokens: int,
+    ) -> PromptBuild:
+        """Render the template and drop history until it fits the window.
+
+        The system turn and the newest turn are kept; older turns are dropped
+        oldest-first, and if the newest turn alone still does not fit it is
+        trimmed from the front. The returned counts are what the caller reports,
+        so a truncated conversation is visible instead of silent.
+        """
+        budget = max(
+            MIN_PROMPT_BUDGET,
+            self.context_length(loaded) - max_new_tokens - PROMPT_HEADROOM_TOKENS,
+        )
+        system = [turn for turn in messages if turn.role == "system"][:1]
+        turns = [turn for turn in messages if turn.role != "system"]
+        if not turns:
+            turns = [ChatTurn(role="user", content="")]
+
+        dropped = 0
+
+        def render() -> tuple[str, int | None]:
+            text = self.render_chat(loaded, [*system, *turns])
+            try:
+                used = self.count_tokens(loaded, text)
+            except Exception:  # pragma: no cover - a tokenizer that cannot encode
+                used = None
+            return text, used
+
+        def cost(text: str, used: int | None) -> int:
+            if used is not None:
+                return used
+            return max(1, (len(text) + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN)
+
+        text, used = render()
+        while cost(text, used) > budget and len(turns) > 1:
+            turns.pop(0)
+            dropped += 1
+            text, used = render()
+
+        truncated = 0
+        if cost(text, used) > budget:
+            content = turns[0].content
+            overflow = cost(text, used) - budget
+            keep = max(0, len(content) - overflow * CHARS_PER_TOKEN - 8)
+            truncated = len(content) - keep
+            turns[0] = ChatTurn(
+                role=turns[0].role, content=content[len(content) - keep :]
+            )
+            text, used = render()
+
+        return PromptBuild(
+            text=text,
+            dropped_messages=dropped,
+            truncated_chars=truncated,
+            prompt_tokens=used,
+        )
 
     def _require_available(self) -> None:
         reason = self.unavailable_reason()

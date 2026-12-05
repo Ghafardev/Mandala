@@ -25,6 +25,16 @@ def configured_endpoint() -> str:
     return config.ollama_url()
 
 
+def is_model_allowed(model: str | None = None) -> bool:
+    """Whether the configured model is on the optional allowlist.
+
+    An empty allowlist allows the configured model (and only it, because the
+    endpoint is always built from that setting).
+    """
+    allowed = config.copilot_allowed_models()
+    return not allowed or (model or configured_model()) in allowed
+
+
 def probe_models(endpoint: str, timeout: float = 1.5) -> Tuple[bool, List[str], Optional[str]]:
     """Read ``GET {endpoint}/models`` from Ollama with a short timeout."""
     try:
@@ -73,6 +83,14 @@ def detect_copilot_runtime(
         "source": "pydantic_ai_rule_engine",
         "detail": "",
     }
+
+    result["allowed"] = is_model_allowed(model)
+    if not result["allowed"]:
+        result["detail"] = (
+            f"'{model}' is not in MANDALA_COPILOT_ALLOWED_MODELS; replies come "
+            "from the deterministic rule engine."
+        )
+        return result
 
     if not agent_configured:
         result["detail"] = (

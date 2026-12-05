@@ -6,15 +6,19 @@ import { CopilotSidebar } from './components/CopilotSidebar';
 import { Mandala3DGraphView } from './components/mandala3d/Mandala3DGraphView';
 import { EnvironmentStatusBanner } from './components/EnvironmentStatusBanner';
 import { AddModelModal } from './components/models/AddModelModal';
+import { TaskHistoryModal } from './components/TaskHistoryModal';
 import { ChatView } from './components/chat/ChatView';
 import {
   copilotStatusLabel,
   createTelemetryWebSocket,
   fetchCopilotStatus,
+  fetchLoadedModel,
   fetchRuntimeCapability,
   type CopilotStatus,
+  type LoadedModelSummary,
   type RuntimeCapabilityState,
 } from './lib/api';
+import type { KernelRunRef } from './lib/chat';
 import type { ModelRecord } from './lib/models';
 import {
   TELEMETRY_HISTORY_LIMIT,
@@ -33,9 +37,12 @@ export default function App() {
   const [isCopilotOpen, setIsCopilotOpen] = useState(true);
   const [isTelemetryOpen, setIsTelemetryOpen] = useState(true);
   const [isAddModelOpen, setIsAddModelOpen] = useState(false);
+  const [isTaskHistoryOpen, setIsTaskHistoryOpen] = useState(false);
   const [externalPrompt, setExternalPrompt] = useState<string | null>(null);
+  const [attachedKernelRun, setAttachedKernelRun] = useState<KernelRunRef | null>(null);
   const [runtimeCapability, setRuntimeCapability] = useState<RuntimeCapabilityState | null>(null);
   const [copilotStatus, setCopilotStatus] = useState<CopilotStatus | null>(null);
+  const [loadedModel, setLoadedModel] = useState<LoadedModelSummary | null>(null);
   const [gpuTelemetry, setGpuTelemetry] = useState<TelemetryPayload | null>(null);
   const [telemetryStatus, setTelemetryStatus] = useState<
     'connected' | 'connecting' | 'disconnected'
@@ -60,6 +67,18 @@ export default function App() {
     });
     setLogs((prev) => [...prev, `[${timestamp}] ${msg}`]);
   }, []);
+
+  // A measured kernel run the next chat turn should reason about.
+  const handleAskAboutRun = useCallback(
+    (run: KernelRunRef) => {
+      setAttachedKernelRun(run);
+      setActiveView('chat');
+      addLogMessage(
+        `[CHAT] Attached measured kernel run ${run.runId.slice(0, 8)} to the next prompt.`
+      );
+    },
+    [addLogMessage]
+  );
 
   const handleClearLogs = useCallback(() => {
     setLogs([`[CLEAR] Terminal buffer reset at ${new Date().toLocaleTimeString()}`]);
@@ -99,6 +118,22 @@ export default function App() {
       active = false;
     };
   }, [addLogMessage]);
+
+  // The header badge follows the resident model, which changes outside this view.
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      fetchLoadedModel().then((model) => {
+        if (active) setLoadedModel(model);
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -148,8 +183,10 @@ export default function App() {
         isTelemetryOpen={isTelemetryOpen}
         onToggleTelemetry={() => setIsTelemetryOpen(!isTelemetryOpen)}
         onAddModel={() => setIsAddModelOpen(true)}
+        onOpenTaskHistory={() => setIsTaskHistoryOpen(true)}
         runtimeCapability={runtimeCapability}
         copilotStatus={copilotStatus}
+        loadedModel={loadedModel}
       />
 
       <AddModelModal
@@ -162,6 +199,11 @@ export default function App() {
         }
       />
 
+      <TaskHistoryModal
+        opened={isTaskHistoryOpen}
+        onClose={() => setIsTaskHistoryOpen(false)}
+      />
+
       <EnvironmentStatusBanner runtimeCapability={runtimeCapability} telemetry={gpuTelemetry} />
 
       {/* Main Viewport Container with Smooth Transition */}
@@ -172,6 +214,7 @@ export default function App() {
             <main className="flex-1 relative h-full w-full overflow-hidden">
               <NodeCanvas
                 onLogMessage={addLogMessage}
+                onAskAboutRun={handleAskAboutRun}
                 isCompiling={isCompiling}
                 setIsCompiling={setIsCompiling}
                 runtimeCapability={runtimeCapability}
@@ -202,7 +245,11 @@ export default function App() {
         ) : (
           /* Model Chat: registered models, load/unload, one thread */
           <div className="relative h-full w-full overflow-hidden">
-            <ChatView onLogMessage={addLogMessage} />
+            <ChatView
+              onLogMessage={addLogMessage}
+              attachedRun={attachedKernelRun}
+              onClearAttachedRun={() => setAttachedKernelRun(null)}
+            />
           </div>
         )}
 

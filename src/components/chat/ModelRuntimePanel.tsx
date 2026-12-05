@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Loader2, Power, PowerOff } from 'lucide-react';
+import { AlertTriangle, Loader2, Power, PowerOff, Trash2 } from 'lucide-react';
 import {
+  deleteModel,
   listModels,
   loadModel,
   unloadModel,
@@ -77,6 +78,29 @@ export const ModelRuntimePanel: React.FC<ModelRuntimePanelProps> = ({
     }
   };
 
+  const remove = async (model: ModelRecord) => {
+    if (
+      !window.confirm(
+        `Remove ${model.display_name} from the registry?\n\nLoad or unload state is cleared for this entry.`
+      )
+    ) {
+      return;
+    }
+    setPendingId(model.id);
+    setError(null);
+    try {
+      await deleteModel(model.id);
+      setModels((previous) => previous.filter((item) => item.id !== model.id));
+    } catch (cause) {
+      const message =
+        cause instanceof Error ? cause.message : 'The runtime refused the deletion.';
+      await refresh();
+      setError(message);
+    } finally {
+      setPendingId(null);
+    }
+  };
+
   return (
     <div className="flex h-full w-80 shrink-0 flex-col overflow-hidden border-r border-zinc-800/80 bg-zinc-950/60">
       <div className="border-b border-zinc-800/80 px-4 py-3">
@@ -142,7 +166,18 @@ export const ModelRuntimePanel: React.FC<ModelRuntimePanelProps> = ({
                   </p>
                 )}
 
-                <div className="mt-2 flex justify-end">
+                <div className="mt-2 flex items-center justify-end gap-1.5">
+                  {(model.state === 'registered' || model.state === 'error') && (
+                    <button
+                      onClick={() => remove(model)}
+                      disabled={busy}
+                      title="Remove this entry from the model registry"
+                      className="flex items-center gap-1 rounded-md border border-zinc-800 px-2 py-1 text-[11px] text-zinc-500 hover:border-red-500/40 hover:bg-red-950/30 hover:text-red-300 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Delete
+                    </button>
+                  )}
                   {model.state === 'ready' ? (
                     <button
                       onClick={() => run(model, 'unload')}

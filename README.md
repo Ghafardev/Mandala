@@ -22,16 +22,15 @@
 **Solution:** Mandala is a low-code GUI dashboard that:
 1.  simplified GUI node workflows of ROCm/HIP automatically
 2.  Lets you develop, autotune, and deploy Triton kernels visually
-3.  Trains LLMs with PyTorch/TensorFlow directly on AMD stack (ROCm)
+3.  Loads a local model through a resident inference runtime (transformers or llama.cpp) and chats with it, with per-thread history and sampling controls — and can attach a recorded kernel run so the answer is grounded in the measured latency, reference error and GPU readings, not a description of them
 
 **Built for AMD:**
 - Runs on AMD Developer Cloud / MI300X / Radeon via ROCm
 - Kernel layer: Triton + HIP
-- AI layer: PyTorch, TensorFlow, ROCm libraries
-- Backend: FastAPI (Python) | Frontend: Next.js
+- Model runtime: PyTorch/ROCm with `transformers`, or `llama-cpp-python` for GGUF; ROCm libraries for telemetry. TensorFlow is not wired into the runtime.
+- Backend: FastAPI (Python) | Frontend: React + Vite (TypeScript)
 
 **Demo (Oct 18, 2026 MVP):**
-- [Live Demo Video] 
 - Runs at: http://localhost:3000 (frontend) + http://localhost:8000 (FastAPI)
 
 **Quick Start:**
@@ -47,3 +46,22 @@ pip install -r requirements.txt
 npm install
 npm run dev   # FastAPI on :8000 and the UI on :3000, behind a health gate
 ```
+
+**What the studio actually guarantees:**
+- Model registration is permissive: a model that does not fit is still registered,
+  its VRAM estimate is shown, and the **load** is what refuses on insufficient free
+  VRAM. Registration stores metadata only and downloads no weights.
+- The session is an HTTP-Only cookie. Repeated failed logins from one client are
+  throttled (`MANDALA_LOGIN_MAX_ATTEMPTS`, `MANDALA_LOGIN_LOCKOUT_SECONDS`), rotating
+  the password (`POST /api/auth/password`) signs out every older session, and a
+  deployment that sets `MANDALA_COOKIE_SECURE=1` refuses to start if the signing key
+  is still the shipped default.
+- Copilot answers are bounded per account per day (`MANDALA_COPILOT_DAILY_LIMIT`) and
+  can be restricted to a model allowlist (`MANDALA_COPILOT_ALLOWED_MODELS`); turns are
+  stored per account so the sidebar survives a reload. Model loads, chat replies and
+  kernel runs are listed in the header's **History** panel.
+- The 3D graph is labelled *illustrative*: its ring placement is a schematic of the
+  kernel graph, not a measured GPU topology or perf trace.
+
+**Checks:** `python -m pytest -q`, `npm test` (Vitest), `npm run lint`
+(`tsc --noEmit`) and `npm run build`; CI runs all four.
